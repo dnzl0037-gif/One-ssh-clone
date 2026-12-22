@@ -3,6 +3,7 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -14,16 +15,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r '.tag_name // empty' || true)"
-          if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
-            echo "Cloning Xray-core tag: $TAG"
-            git clone --depth 1 --branch "$TAG" https://github.com/XTLS/Xray-core.git /tmp/xray
-          else
-            echo "No release tag returned; cloning default branch of Xray-core"
-            git clone --depth 1 https://github.com/XTLS/Xray-core.git /tmp/xray
-          fi
-          mkdir -p /tmp/hev
-          git clone --recursive --depth 1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev/jni
+          echo "Get engine sources" > /tmp/ci_last_step
+          {
+            TAG="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r '.tag_name // empty' || true)"
+            if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
+              echo "Cloning Xray-core tag: $TAG"
+              git clone --depth 1 --branch "$TAG" https://github.com/XTLS/Xray-core.git /tmp/xray
+            else
+              echo "No release tag returned; cloning default branch of Xray-core"
+              git clone --depth 1 https://github.com/XTLS/Xray-core.git /tmp/xray
+            fi
+            mkdir -p /tmp/hev
+            git clone --recursive --depth 1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev/jni
+          } 2>&1 | tee /tmp/ci_last.log
       - uses: actions/setup-go@v6
         with:
           go-version-file: /tmp/xray/go.mod
@@ -31,81 +35,114 @@ jobs:
       - name: Resolve Android NDK and accept SDK licenses
         run: |
           set -euo pipefail
-          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
-          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
-            SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-            if [ -n "$SDK" ] && [ -d "$SDK/ndk" ]; then
-              NDK="$(ls -1d "$SDK/ndk/"* | sort -V | tail -n 1)"
+          echo "Resolve Android NDK and accept SDK licenses" > /tmp/ci_last_step
+          {
+            NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+            if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+              SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+              if [ -n "$SDK" ] && [ -d "$SDK/ndk" ]; then
+                NDK="$(ls -1d "$SDK/ndk/"* | sort -V | tail -n 1)"
+              fi
             fi
-          fi
-          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
-            echo "ERROR: Android NDK not found on runner" >&2
-            exit 1
-          fi
-          echo "NDK_PATH=$NDK" >> "$GITHUB_ENV"
-          echo "Using NDK at $NDK"
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -n "$SDK" ] && [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          fi
+            if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+              echo "ERROR: Android NDK not found on runner" >&2
+              exit 1
+            fi
+            echo "NDK_PATH=$NDK" >> "$GITHUB_ENV"
+            echo "Using NDK at $NDK"
+            SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            if [ -n "$SDK" ] && [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+              yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            fi
+          } 2>&1 | tee /tmp/ci_last.log
       - name: Build Xray
         run: |
           set -euo pipefail
-          TC="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
-          cd /tmp/xray
-          build_xray() {
-            local abi="$1"
-            local goarch="$2"
-            local cc_prefix="$3"
-            local cc="$TC/${cc_prefix}24-clang"
-            if [ ! -x "$cc" ]; then
-              cc="$TC/${cc_prefix}23-clang"
-            fi
-            if [ ! -x "$cc" ]; then
-              echo "ERROR: Clang compiler not found for $abi ($cc)" >&2
-              exit 1
-            fi
-            mkdir -p "$OUT/$abi"
-            if [ "$goarch" = "arm" ]; then
-              CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM=7 CC="$cc" go build -trimpath -ldflags="-s -w" -o "$OUT/$abi/libxray.so" ./main
-            else
-              CGO_ENABLED=1 GOOS=android GOARCH="$goarch" CC="$cc" go build -trimpath -ldflags="-s -w" -o "$OUT/$abi/libxray.so" ./main
-            fi
-          }
-          build_xray arm64-v8a arm64 aarch64-linux-android
-          build_xray armeabi-v7a arm armv7a-linux-androideabi
-          build_xray x86_64 amd64 x86_64-linux-android
-          ls -lh "$OUT"/*/libxray.so
+          echo "Build Xray" > /tmp/ci_last_step
+          {
+            go version
+            TC="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+            cd /tmp/xray
+            build_xray() {
+              local abi="$1"
+              local goarch="$2"
+              local cc_prefix="$3"
+              local cc="$TC/${cc_prefix}24-clang"
+              if [ ! -x "$cc" ]; then
+                cc="$TC/${cc_prefix}23-clang"
+              fi
+              if [ ! -x "$cc" ]; then
+                echo "ERROR: Clang compiler not found for $abi ($cc)" >&2
+                exit 1
+              fi
+              local cxx="${cc}++"
+              local ar="$TC/llvm-ar"
+              echo "Building Xray for $abi (GOARCH=$goarch, CC=$(basename "$cc"))..."
+              mkdir -p "$OUT/$abi"
+              if [ "$goarch" = "arm" ]; then
+                CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM=7 CC="$cc" CXX="$cxx" AR="$ar" \
+                  go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$OUT/$abi/libxray.so" ./main
+              else
+                CGO_ENABLED=1 GOOS=android GOARCH="$goarch" CC="$cc" CXX="$cxx" AR="$ar" \
+                  go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$OUT/$abi/libxray.so" ./main
+              fi
+            }
+            build_xray arm64-v8a arm64 aarch64-linux-android
+            build_xray armeabi-v7a arm armv7a-linux-androideabi
+            build_xray x86_64 amd64 x86_64-linux-android
+            ls -lh "$OUT"/*/libxray.so
+          } 2>&1 | tee /tmp/ci_last.log
       - name: Build hev-socks5-tunnel
         run: |
           set -euo pipefail
-          cd /tmp/hev
-          "$NDK_PATH/ndk-build" \
-            NDK_PROJECT_PATH=. \
-            APP_BUILD_SCRIPT=jni/Android.mk \
-            NDK_APPLICATION_MK=jni/Application.mk \
-            APP_ABI="arm64-v8a armeabi-v7a x86_64" \
-            APP_PLATFORM=android-24 \
-            NDK_LIBS_OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
-          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs"/*/libhev-socks5-tunnel.so
+          echo "Build hev-socks5-tunnel" > /tmp/ci_last_step
+          {
+            cd /tmp/hev
+            "$NDK_PATH/ndk-build" -j"$(nproc)" \
+              NDK_PROJECT_PATH=. \
+              APP_BUILD_SCRIPT=jni/Android.mk \
+              NDK_APPLICATION_MK=jni/Application.mk \
+              APP_ABI="arm64-v8a armeabi-v7a x86_64" \
+              APP_PLATFORM=android-24 \
+              NDK_LIBS_OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+            ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs"/*/libhev-socks5-tunnel.so
+          } 2>&1 | tee /tmp/ci_last.log
       - name: Ensure debug keystore
         run: |
           set -euo pipefail
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          echo "Ensure debug keystore" > /tmp/ci_last_step
+          {
+            if [ ! -f debug.keystore ]; then
+              if [ -f debug.keystore.base64 ]; then
+                base64 -d debug.keystore.base64 > debug.keystore
+              else
+                keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              fi
             fi
-          fi
+          } 2>&1 | tee /tmp/ci_last.log
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.3.1"
       - name: Build debug APK
         run: |
           set -euo pipefail
-          gradle assembleDebug --stacktrace
+          echo "Build debug APK" > /tmp/ci_last_step
+          gradle assembleDebug --stacktrace 2>&1 | tee /tmp/ci_last.log
+      - name: Report failure summary
+        if: failure()
+        run: |
+          STEP="$(cat /tmp/ci_last_step 2>/dev/null || echo 'Action step before shell scripts')"
+          echo "### Last active shell step: ${STEP}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f /tmp/ci_last.log ]; then
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 40 /tmp/ci_last.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            LAST_ERR="$(grep -iE 'error:|fatal:|cannot |undefined|FAILED|Exception' /tmp/ci_last.log | tail -n 1 || tail -n 1 /tmp/ci_last.log || true)"
+            echo "::error title=${STEP}::${LAST_ERR}"
+          else
+            echo "::error title=${STEP}::Step failed before writing log output."
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: MyTunnel-apk
