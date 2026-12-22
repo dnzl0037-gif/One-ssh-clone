@@ -78,6 +78,7 @@ fun EditProfileScreen(
     var draft by remember(initialProfile.id) { mutableStateOf(initialProfile) }
     var sshPortText by remember(initialProfile.id) { mutableStateOf(initialProfile.sshPort.toString()) }
     var proxyPortText by remember(initialProfile.id) { mutableStateOf(initialProfile.proxyPort.toString()) }
+    var edgePortText by remember(initialProfile.id) { mutableStateOf(initialProfile.edgePort.toString()) }
     var v2PortText by remember(initialProfile.id) { mutableStateOf(initialProfile.v2rayConfig.port.toString()) }
     var alterIdText by remember(initialProfile.id) { mutableStateOf(initialProfile.v2rayConfig.alterId.toString()) }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -86,6 +87,8 @@ fun EditProfileScreen(
 
     val errSshHost = stringResource(R.string.msg_err_ssh_host)
     val errSshUser = stringResource(R.string.msg_err_ssh_user)
+    val errEdgeAddr = stringResource(R.string.msg_err_edge_address)
+    val errEdgeHost = stringResource(R.string.msg_err_edge_host)
     val errV2RayLink = stringResource(R.string.msg_err_v2ray_link)
 
     fun attemptSave() {
@@ -105,6 +108,32 @@ fun EditProfileScreen(
                 sshPort = (sshPortText.toIntOrNull() ?: 22).coerceIn(1, 65535),
                 proxyPort = (proxyPortText.toIntOrNull() ?: 80).coerceIn(1, 65535),
                 useTls = draft.sshMode.usesTls
+            )
+            onSave(finalProfile)
+        } else if (draft.type == ProfileType.EDGE_SSH) {
+            if (draft.edgeAddress.isBlank()) {
+                validationError = errEdgeAddr
+                return
+            }
+            if (draft.edgeHost.isBlank()) {
+                validationError = errEdgeHost
+                return
+            }
+            if (draft.username.isBlank()) {
+                validationError = errSshUser
+                return
+            }
+            val defaultPort = if (draft.edgeUseTls) 443 else 80
+            val finalProfile = draft.copy(
+                name = draft.name.trim().ifBlank { "Edge ${draft.edgeHost.trim()}" },
+                edgeAddress = draft.edgeAddress.trim(),
+                edgePort = (edgePortText.toIntOrNull() ?: defaultPort).coerceIn(1, 65535),
+                edgeSni = draft.edgeSni.trim(),
+                edgeHost = draft.edgeHost.trim(),
+                edgePath = draft.edgePath.trim().ifBlank { "/" }.let { if (it.startsWith("/")) it else "/$it" },
+                edgeFakeSniHost = draft.edgeFakeSniHost.trim(),
+                sshHost = draft.sshHost.trim().ifBlank { draft.edgeHost.trim() },
+                username = draft.username.trim()
             )
             onSave(finalProfile)
         } else {
@@ -215,7 +244,7 @@ fun EditProfileScreen(
                                     count = ProfileType.entries.size
                                 )
                             ) {
-                                Text(type.label)
+                                Text(type.label, maxLines = 1)
                             }
                         }
                     }
@@ -394,6 +423,14 @@ fun EditProfileScreen(
                             )
                         }
                     }
+                } else if (draft.type == ProfileType.EDGE_SSH) {
+                    EdgeSshEditorFields(
+                        draft = draft,
+                        edgePortText = edgePortText,
+                        onEdgePortTextChange = { edgePortText = it },
+                        onDraftChange = { draft = it },
+                        onOpenPayloadGenerator = { showPayloadDialog = true }
+                    )
                 } else {
                     // V2Ray / Xray Editor
                     val v2 = draft.v2rayConfig
@@ -803,11 +840,20 @@ fun EditProfileScreen(
     }
 
     if (showPayloadDialog) {
+        val initHost = if (draft.type == ProfileType.EDGE_SSH) {
+            draft.edgeHost.ifBlank { draft.edgeSni.ifBlank { draft.edgeAddress } }
+        } else {
+            draft.proxyHost.ifBlank { draft.sni.ifBlank { draft.sshHost } }
+        }
         PayloadGeneratorDialog(
-            initialHost = draft.proxyHost.ifBlank { draft.sni.ifBlank { draft.sshHost } },
+            initialHost = initHost,
             onDismiss = { showPayloadDialog = false },
             onSavePayload = { generated ->
-                draft = draft.copy(payload = generated)
+                draft = if (draft.type == ProfileType.EDGE_SSH) {
+                    draft.copy(edgePayload = generated)
+                } else {
+                    draft.copy(payload = generated)
+                }
                 showPayloadDialog = false
             }
         )

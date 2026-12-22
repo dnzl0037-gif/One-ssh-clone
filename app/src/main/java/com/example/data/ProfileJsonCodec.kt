@@ -86,6 +86,16 @@ object ProfileJsonCodec {
             put("useTls", profile.useTls || profile.sshMode.usesTls)
             put("sni", profile.sni)
             put("allowInsecureCert", profile.allowInsecureCert)
+            put("edgeAddress", profile.edgeAddress)
+            put("edgePort", profile.edgePort)
+            put("edgeUseTls", profile.edgeUseTls)
+            put("edgeSni", profile.edgeSni)
+            put("edgeHost", profile.edgeHost)
+            put("edgePath", profile.edgePath)
+            put("edgeBypass", profile.edgeBypass)
+            put("edgeFakeSniEnabled", profile.edgeFakeSniEnabled)
+            put("edgeFakeSniHost", profile.edgeFakeSniHost)
+            put("edgePayload", profile.edgePayload)
             put("v2rayLink", if (includeCredentials) profile.v2rayLink else "")
             put("v2rayConfig", v2Obj)
         }
@@ -163,6 +173,16 @@ object ProfileJsonCodec {
             useTls = sshMode.usesTls || useTls,
             sni = obj.optString("sni", ""),
             allowInsecureCert = obj.optBoolean("allowInsecureCert", false),
+            edgeAddress = obj.optString("edgeAddress", ""),
+            edgePort = obj.optInt("edgePort", 443).coerceIn(1, 65535),
+            edgeUseTls = obj.optBoolean("edgeUseTls", true),
+            edgeSni = obj.optString("edgeSni", ""),
+            edgeHost = obj.optString("edgeHost", ""),
+            edgePath = obj.optString("edgePath", "/").ifBlank { "/" },
+            edgeBypass = obj.optBoolean("edgeBypass", false),
+            edgeFakeSniEnabled = obj.optBoolean("edgeFakeSniEnabled", false),
+            edgeFakeSniHost = obj.optString("edgeFakeSniHost", ""),
+            edgePayload = obj.optString("edgePayload", ""),
             v2rayLink = v2Link,
             v2rayConfig = v2Cfg
         )

@@ -41,12 +41,24 @@ object PayloadUtils {
     /**
      * Replaces tokens and splits the payload by [split] so chunks can be sent 150ms apart.
      */
-    fun resolvePayloadParts(rawPayload: String, sshHost: String, sshPort: Int): List<String> {
+    fun resolvePayloadParts(
+        rawPayload: String,
+        sshHost: String,
+        sshPort: Int,
+        edgeHost: String = "",
+        sni: String = "",
+        path: String = "/"
+    ): List<String> {
         val hostPort = "$sshHost:$sshPort"
+        val resolvedHost = edgeHost.ifBlank { sshHost }
+        val resolvedPath = path.ifBlank { "/" }.let { if (it.startsWith("/")) it else "/$it" }
         val expanded = rawPayload
             .replace("\\r", "\r")
             .replace("\\n", "\n")
             .replace("[host_port]", hostPort, ignoreCase = true)
+            .replace("[edge_host]", resolvedHost, ignoreCase = true)
+            .replace("[sni]", sni.ifBlank { resolvedHost }, ignoreCase = true)
+            .replace("[path]", resolvedPath, ignoreCase = true)
             .replace("[host]", sshHost, ignoreCase = true)
             .replace("[port]", sshPort.toString(), ignoreCase = true)
             .replace("[protocol]", "HTTP/1.1", ignoreCase = true)

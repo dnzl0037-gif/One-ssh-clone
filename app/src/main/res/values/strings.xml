@@ -8,6 +8,8 @@
     <string name="msg_empty_profiles">No profiles yet. Tap + New, or Import a config.</string>
     <string name="msg_err_ssh_host">Enter the SSH host</string>
     <string name="msg_err_ssh_user">Enter your SSH username</string>
+    <string name="msg_err_edge_address">Enter the Edge / CDN address</string>
+    <string name="msg_err_edge_host">Enter the Host header domain</string>
     <string name="msg_err_v2ray_link">Paste a valid V2Ray link</string>
     <string name="msg_auth_failed">Wrong SSH username or password</string>
     <string name="msg_xray_failed">V2Ray engine did not start (check the link)</string>

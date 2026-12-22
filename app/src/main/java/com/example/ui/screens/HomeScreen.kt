@@ -181,7 +181,10 @@ fun HomeScreen(
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             )
@@ -512,6 +515,9 @@ fun HomeScreen(
                         ProfileMetaRow("Server", activeProfile.effectiveServerLabel())
                         ProfileMetaRow("Mode", activeProfile.effectiveModeLabel())
                         ProfileMetaRow("SNI", activeProfile.effectiveSniLabel())
+                        if (activeProfile.type == ProfileType.EDGE_SSH && activeProfile.edgeHost.isNotBlank()) {
+                            ProfileMetaRow("Host", activeProfile.edgeHost)
+                        }
                         ProfileMetaRow("Account", activeProfile.effectiveAccountLabel())
                         ProfileMetaRow("Routing", routingText)
                     }

@@ -3,6 +3,7 @@ package com.example.tunnel
 import com.example.data.ProfileRepository
 import com.example.model.HostKeyWarning
 import com.example.model.LogLevel
+import com.example.model.ProfileType
 import com.example.model.TunnelProfile
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
@@ -36,13 +37,22 @@ class SshTunnelEngine(
     @Throws(JSchException::class)
     fun connect(profile: TunnelProfile) {
         val jsch = JSch()
-        val host = profile.sshHost.trim()
-        val port = profile.sshPort
+        val host = if (profile.type == ProfileType.EDGE_SSH) {
+            profile.edgeHost.trim().ifBlank { profile.edgeAddress.trim().ifBlank { profile.sshHost.trim() } }
+        } else {
+            profile.sshHost.trim()
+        }
+        val port = if (profile.type == ProfileType.EDGE_SSH) profile.edgePort else profile.sshPort
         jsch.hostKeyRepository = TofuHostKeyRepository(repository, host, port, onLog)
 
         val newSession = jsch.getSession(profile.username.trim(), host, port)
         newSession.setPassword(profile.password)
-        newSession.setProxy(SshCustomProxy(profile, protectSocket, onLog))
+        val proxy = if (profile.type == ProfileType.EDGE_SSH) {
+            EdgeSshCustomProxy(profile, protectSocket, onLog)
+        } else {
+            SshCustomProxy(profile, protectSocket, onLog)
+        }
+        newSession.setProxy(proxy)
 
         val preferredCiphers = buildString {
             append("aes128-gcm@openssh.com,aes256-gcm@openssh.com,")
@@ -86,7 +96,7 @@ class SshTunnelEngine(
             }
         }
 
-        onLog("Opening SSH session to $host:$port (${profile.sshMode.label})…", LogLevel.INFO)
+        onLog("Opening SSH session to $host:$port (${profile.effectiveModeLabel()})…", LogLevel.INFO)
         newSession.connect(45_000)
         session = newSession
         onLog("SSH authenticated as ${profile.username.trim()}", LogLevel.SUCCESS)

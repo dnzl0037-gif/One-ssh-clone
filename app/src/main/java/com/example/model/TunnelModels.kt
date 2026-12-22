@@ -4,6 +4,7 @@ import java.util.UUID
 
 enum class ProfileType(val id: String, val label: String) {
     SSH("ssh", "SSH"),
+    EDGE_SSH("edge_ssh", "Edge SSH"),
     V2RAY("v2ray", "V2Ray");
 
     companion object {
@@ -161,12 +162,30 @@ data class TunnelProfile(
     val useTls: Boolean = false,
     val sni: String = "",
     val allowInsecureCert: Boolean = false,
+    // Edge SSH (CDN-tunneling bypass) fields
+    val edgeAddress: String = "",
+    val edgePort: Int = 443,
+    val edgeUseTls: Boolean = true,
+    val edgeSni: String = "",
+    val edgeHost: String = "",
+    val edgePath: String = "/",
+    val edgeBypass: Boolean = false,
+    val edgeFakeSniEnabled: Boolean = false,
+    val edgeFakeSniHost: String = "",
+    val edgePayload: String = "",
     // V2Ray fields
     val v2rayLink: String = "",
     val v2rayConfig: V2RayConfig = V2RayConfig()
 ) {
     fun effectiveModeLabel(): String = when (type) {
         ProfileType.SSH -> sshMode.label
+        ProfileType.EDGE_SSH -> buildString {
+            append("CDN tunnel")
+            if (edgeBypass) append(" · Bypass")
+            else if (edgeFakeSniEnabled) append(" · Fake SNI")
+            else if (edgeUseTls) append(" · TLS")
+            else append(" · HTTP")
+        }
         ProfileType.V2RAY -> {
             val proto = v2rayConfig.protocol.label
             if (v2rayConfig.protocol == V2RayProtocol.CUSTOM) proto
@@ -176,6 +195,10 @@ data class TunnelProfile(
 
     fun effectiveServerLabel(): String = when (type) {
         ProfileType.SSH -> if (sshHost.isBlank()) "Not set" else "$sshHost:$sshPort"
+        ProfileType.EDGE_SSH -> {
+            val addr = edgeAddress.ifBlank { sshHost }
+            if (addr.isBlank()) "Not set" else "$addr:$edgePort"
+        }
         ProfileType.V2RAY -> when {
             v2rayConfig.protocol == V2RayProtocol.CUSTOM -> "Custom JSON"
             v2rayConfig.address.isBlank() -> "Not set"
@@ -185,6 +208,12 @@ data class TunnelProfile(
 
     fun effectiveSniLabel(): String = when (type) {
         ProfileType.SSH -> if (sshMode.usesTls || useTls) sni.ifBlank { proxyHost.ifBlank { sshHost }.ifBlank { "Auto" } } else "—"
+        ProfileType.EDGE_SSH -> when {
+            !edgeUseTls -> "— (HTTP)"
+            edgeFakeSniEnabled && edgeFakeSniHost.isNotBlank() -> "${edgeFakeSniHost} (fake)"
+            edgeSni.isNotBlank() -> edgeSni
+            else -> edgeAddress.ifBlank { "Auto" }
+        }
         ProfileType.V2RAY -> if (v2rayConfig.security == "tls" || v2rayConfig.security == "reality") {
             v2rayConfig.sni.ifBlank { v2rayConfig.address.ifBlank { "Auto" } }
         } else "—"
@@ -192,6 +221,10 @@ data class TunnelProfile(
 
     fun effectiveAccountLabel(): String = when (type) {
         ProfileType.SSH -> username.ifBlank { "Not set" }
+        ProfileType.EDGE_SSH -> {
+            val hostTag = edgeHost.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            username.ifBlank { "Not set" } + hostTag
+        }
         ProfileType.V2RAY -> when (v2rayConfig.protocol) {
             V2RayProtocol.CUSTOM -> "JSON config"
             V2RayProtocol.SOCKS, V2RayProtocol.HTTP -> v2rayConfig.user.ifBlank { "No auth" }
