@@ -46,7 +46,7 @@ class XrayEngine(
         }
 
         val configJson = try {
-            V2RayParser.buildXrayJson(profile.v2rayConfig, settings)
+            V2RayParser.buildXrayJson(profile.effectiveV2RayConfigForEngine(), settings)
         } catch (e: Exception) {
             onLog("Invalid V2Ray config: ${e.message ?: "JSON error"}", LogLevel.ERROR)
             return false

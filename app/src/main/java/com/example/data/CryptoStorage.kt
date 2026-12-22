@@ -3,6 +3,8 @@ package com.example.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.cloud.CloudCryptoManager
+import com.example.model.ProfileLockFlags
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -17,7 +19,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Handles Android Keystore AES-256-GCM encryption for local profile storage
- * and PBKDF2 + AES-GCM encryption for password-protected .mytunnel exports.
+ * and PBKDF2 + AES-GCM + HMAC-SHA256 encryption for password-protected .onessh exports.
  */
 object CryptoStorage {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -60,11 +62,13 @@ object CryptoStorage {
         val iv = cipher.iv
         val ct = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
         val out = ByteArray(1 + iv.size + ct.size)
-        out[0] = iv.size.toByte()
+        out[0] = iv.size.toByteArray()[0]
         System.arraycopy(iv, 0, out, 1, iv.size)
         System.arraycopy(ct, 0, out, 1 + iv.size, ct.size)
         return out
     }
+
+    private fun Int.toByteArray(): ByteArray = byteArrayOf(this.toByte())
 
     fun decryptLocal(blob: ByteArray): String? {
         if (blob.size < 1 + GCM_IV_LENGTH + 16) return null
@@ -86,41 +90,23 @@ object CryptoStorage {
         plaintext: String,
         password: String,
         note: String = "",
-        expiresAtMillis: Long? = null
-    ): String {
-        val salt = ByteArray(SALT_LENGTH).also { secureRandom.nextBytes(it) }
-        val iv = ByteArray(GCM_IV_LENGTH).also { secureRandom.nextBytes(it) }
-        val key = deriveKey(password, salt)
-        val cipher = Cipher.getInstance(AES_GCM)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        val ct = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
-        val obj = JSONObject().apply {
-            put("fmt", "mytunnel")
-            put("v", 1)
-            put("enc", true)
-            put("kdf", "pbkdf2-sha256")
-            put("iter", PBKDF2_ITERATIONS)
-            put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-            put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
-            put("data", Base64.encodeToString(ct, Base64.NO_WRAP))
-            if (note.isNotBlank()) put("note", note.trim())
-            if (expiresAtMillis != null && expiresAtMillis > 0L) put("exp", expiresAtMillis)
-        }
-        return obj.toString(2)
-    }
+        expiresAtMillis: Long? = null,
+        lockFlags: ProfileLockFlags = ProfileLockFlags(),
+        allowedDeviceIds: List<String> = emptyList()
+    ): String = CloudCryptoManager.encryptWithPasswordSigned(
+        plaintext = plaintext,
+        password = password,
+        note = note,
+        expiresAtMillis = expiresAtMillis,
+        lockFlags = lockFlags,
+        allowedDeviceIds = allowedDeviceIds
+    )
 
-    fun decryptWithPassword(envelopeJson: JSONObject, password: String): String {
-        val iter = envelopeJson.optInt("iter", PBKDF2_ITERATIONS).coerceIn(10_000, 500_000)
-        val salt = Base64.decode(envelopeJson.getString("salt"), Base64.NO_WRAP)
-        val iv = Base64.decode(envelopeJson.getString("iv"), Base64.NO_WRAP)
-        val ct = Base64.decode(envelopeJson.getString("data"), Base64.NO_WRAP)
-        val key = deriveKey(password, salt, iter)
-        val cipher = Cipher.getInstance(AES_GCM)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return String(cipher.doFinal(ct), StandardCharsets.UTF_8)
-    }
+    fun decryptWithPassword(envelopeJson: JSONObject, password: String): String =
+        CloudCryptoManager.decryptWithPasswordSigned(envelopeJson, password)
 
-    private fun deriveKey(
+    @Suppress("unused")
+    private fun deriveLegacyKey(
         password: String,
         salt: ByteArray,
         iterations: Int = PBKDF2_ITERATIONS

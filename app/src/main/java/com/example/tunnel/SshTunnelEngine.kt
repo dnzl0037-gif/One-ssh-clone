@@ -37,20 +37,26 @@ class SshTunnelEngine(
     @Throws(JSchException::class)
     fun connect(profile: TunnelProfile) {
         val jsch = JSch()
-        val host = if (profile.type == ProfileType.EDGE_SSH) {
-            profile.edgeHost.trim().ifBlank { profile.edgeAddress.trim().ifBlank { profile.sshHost.trim() } }
-        } else {
-            profile.sshHost.trim()
+        val host = when (profile.type) {
+            ProfileType.EDGE_SSH ->
+                profile.edgeHost.trim().ifBlank { profile.edgeAddress.trim().ifBlank { profile.sshHost.trim() } }
+            ProfileType.FRONTED_TLS ->
+                profile.frontedBackendHost.trim().ifBlank { profile.frontedEdgeHost.trim() }
+            else -> profile.sshHost.trim()
         }
-        val port = if (profile.type == ProfileType.EDGE_SSH) profile.edgePort else profile.sshPort
+        val port = when (profile.type) {
+            ProfileType.EDGE_SSH -> profile.edgePort
+            ProfileType.FRONTED_TLS -> profile.frontedPort
+            else -> profile.sshPort
+        }
         jsch.hostKeyRepository = TofuHostKeyRepository(repository, host, port, onLog)
 
         val newSession = jsch.getSession(profile.username.trim(), host, port)
         newSession.setPassword(profile.password)
-        val proxy = if (profile.type == ProfileType.EDGE_SSH) {
-            EdgeSshCustomProxy(profile, protectSocket, onLog)
-        } else {
-            SshCustomProxy(profile, protectSocket, onLog)
+        val proxy = when (profile.type) {
+            ProfileType.EDGE_SSH -> EdgeSshCustomProxy(profile, protectSocket, onLog)
+            ProfileType.FRONTED_TLS -> FrontedTlsSshProxy(profile, protectSocket, onLog)
+            else -> SshCustomProxy(profile, protectSocket, onLog)
         }
         newSession.setProxy(proxy)
 

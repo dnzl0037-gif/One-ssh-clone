@@ -5,11 +5,22 @@ import java.util.UUID
 enum class ProfileType(val id: String, val label: String) {
     SSH("ssh", "SSH"),
     EDGE_SSH("edge_ssh", "Edge SSH"),
-    V2RAY("v2ray", "V2Ray");
+    V2RAY("v2ray", "V2Ray"),
+    FRONTED_TLS("fronted_tls", "Fronted TLS");
 
     companion object {
         fun fromId(id: String): ProfileType =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SSH
+    }
+}
+
+enum class FrontedTlsUnderlying(val id: String, val label: String) {
+    SSH_WS("ssh_ws", "SSH-WS"),
+    V2RAY_WS("v2ray_ws", "V2Ray-WS");
+
+    companion object {
+        fun fromId(id: String): FrontedTlsUnderlying =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SSH_WS
     }
 }
 
@@ -66,8 +77,8 @@ enum class V2RayProtocol(val id: String, val label: String, val defaultSecurity:
 
 /**
  * Supported Xray-core transports.
- * Note: Native h2 transport was removed from Xray-core (v24.12.18+) and superseded by xhttp over HTTP/2,
- * so h2 is hidden here while still imported gracefully as xhttp if encountered in legacy links.
+ * Native h2 transport was removed from Xray-core (v24.12.18+) and superseded by xhttp,
+ * so h2 is hidden in selectors while legacy links map gracefully to xhttp.
  */
 enum class V2RayTransport(val id: String, val label: String) {
     TCP("tcp", "tcp"),
@@ -146,6 +157,13 @@ data class V2RayConfig(
     val customJson: String = ""
 )
 
+data class ProfileLockFlags(
+    val hideCredentials: Boolean = false,
+    val disableEditing: Boolean = false,
+    val disableSharing: Boolean = false,
+    val requireMobileData: Boolean = false
+)
+
 data class TunnelProfile(
     val id: String = UUID.randomUUID().toString(),
     val type: ProfileType = ProfileType.SSH,
@@ -173,10 +191,51 @@ data class TunnelProfile(
     val edgeFakeSniEnabled: Boolean = false,
     val edgeFakeSniHost: String = "",
     val edgePayload: String = "",
+    // Domain-Fronted TLS fields (Section 13)
+    val frontedEdgeHost: String = "",
+    val frontedDecoySni: String = "",
+    val frontedBackendHost: String = "",
+    val frontedPort: Int = 443,
+    val frontedPath: String = "/",
+    val frontedUnderlying: FrontedTlsUnderlying = FrontedTlsUnderlying.SSH_WS,
     // V2Ray fields
     val v2rayLink: String = "",
-    val v2rayConfig: V2RayConfig = V2RayConfig()
+    val v2rayConfig: V2RayConfig = V2RayConfig(),
+    // Lock / Cloud metadata (Sections 16 & 19)
+    val isLocked: Boolean = false,
+    val lockFlags: ProfileLockFlags = ProfileLockFlags(),
+    val expiresAtMillis: Long? = null,
+    val profileNote: String = "",
+    val cloudConfigCode: String = "",
+    val cloudServerId: String = ""
 ) {
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMillis != null && expiresAtMillis > 0L && nowMillis > expiresAtMillis
+
+    fun usesV2RayEngine(): Boolean =
+        type == ProfileType.V2RAY ||
+            (type == ProfileType.FRONTED_TLS && frontedUnderlying == FrontedTlsUnderlying.V2RAY_WS)
+
+    fun effectiveV2RayConfigForEngine(): V2RayConfig = when {
+        type == ProfileType.FRONTED_TLS && frontedUnderlying == FrontedTlsUnderlying.V2RAY_WS -> {
+            val edge = frontedEdgeHost.trim()
+            val decoy = frontedDecoySni.trim().ifBlank { edge }
+            val backend = frontedBackendHost.trim().ifBlank { edge }
+            val pathNorm = frontedPath.trim().ifBlank { "/" }.let { if (it.startsWith("/")) it else "/$it" }
+            v2rayConfig.copy(
+                address = edge,
+                port = frontedPort.coerceIn(1, 65535),
+                transport = V2RayTransport.WS,
+                host = backend,
+                path = pathNorm,
+                security = "tls",
+                sni = decoy,
+                allowInsecure = false
+            )
+        }
+        else -> v2rayConfig
+    }
+
     fun effectiveModeLabel(): String = when (type) {
         ProfileType.SSH -> sshMode.label
         ProfileType.EDGE_SSH -> buildString {
@@ -191,6 +250,7 @@ data class TunnelProfile(
             if (v2rayConfig.protocol == V2RayProtocol.CUSTOM) proto
             else "$proto · ${v2rayConfig.transport.label.uppercase()}"
         }
+        ProfileType.FRONTED_TLS -> "Fronted TLS · ${frontedUnderlying.label}"
     }
 
     fun effectiveServerLabel(): String = when (type) {
@@ -204,32 +264,50 @@ data class TunnelProfile(
             v2rayConfig.address.isBlank() -> "Not set"
             else -> "${v2rayConfig.address}:${v2rayConfig.port}"
         }
+        ProfileType.FRONTED_TLS -> {
+            if (frontedEdgeHost.isBlank()) "Not set" else "$frontedEdgeHost:$frontedPort"
+        }
     }
 
     fun effectiveSniLabel(): String = when (type) {
         ProfileType.SSH -> if (sshMode.usesTls || useTls) sni.ifBlank { proxyHost.ifBlank { sshHost }.ifBlank { "Auto" } } else "—"
         ProfileType.EDGE_SSH -> when {
             !edgeUseTls -> "— (HTTP)"
-            edgeFakeSniEnabled && edgeFakeSniHost.isNotBlank() -> "${edgeFakeSniHost} (fake)"
+            edgeFakeSniEnabled && edgeFakeSniHost.isNotBlank() -> "$edgeFakeSniHost (fake)"
             edgeSni.isNotBlank() -> edgeSni
             else -> edgeAddress.ifBlank { "Auto" }
         }
         ProfileType.V2RAY -> if (v2rayConfig.security == "tls" || v2rayConfig.security == "reality") {
             v2rayConfig.sni.ifBlank { v2rayConfig.address.ifBlank { "Auto" } }
         } else "—"
+        ProfileType.FRONTED_TLS -> frontedDecoySni.ifBlank { frontedEdgeHost.ifBlank { "Not set" } }
     }
 
-    fun effectiveAccountLabel(): String = when (type) {
-        ProfileType.SSH -> username.ifBlank { "Not set" }
-        ProfileType.EDGE_SSH -> {
-            val hostTag = edgeHost.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-            username.ifBlank { "Not set" } + hostTag
-        }
-        ProfileType.V2RAY -> when (v2rayConfig.protocol) {
-            V2RayProtocol.CUSTOM -> "JSON config"
-            V2RayProtocol.SOCKS, V2RayProtocol.HTTP -> v2rayConfig.user.ifBlank { "No auth" }
-            V2RayProtocol.SHADOWSOCKS -> v2rayConfig.method
-            else -> v2rayConfig.idOrPassword.take(8).let { if (it.isBlank()) "Not set" else "$it…" }
+    fun effectiveAccountLabel(): String {
+        if (lockFlags.hideCredentials) return "Hidden (locked)"
+        return when (type) {
+            ProfileType.SSH -> username.ifBlank { "Not set" }
+            ProfileType.EDGE_SSH -> {
+                val hostTag = edgeHost.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                username.ifBlank { "Not set" } + hostTag
+            }
+            ProfileType.V2RAY -> when (v2rayConfig.protocol) {
+                V2RayProtocol.CUSTOM -> "JSON config"
+                V2RayProtocol.SOCKS, V2RayProtocol.HTTP -> v2rayConfig.user.ifBlank { "No auth" }
+                V2RayProtocol.SHADOWSOCKS -> v2rayConfig.method
+                else -> v2rayConfig.idOrPassword.take(8).let { if (it.isBlank()) "Not set" else "$it…" }
+            }
+            ProfileType.FRONTED_TLS -> when (frontedUnderlying) {
+                FrontedTlsUnderlying.SSH_WS -> {
+                    val hostTag = frontedBackendHost.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    username.ifBlank { "Not set" } + hostTag
+                }
+                FrontedTlsUnderlying.V2RAY_WS -> {
+                    val id = v2rayConfig.idOrPassword.take(8).let { if (it.isBlank()) "Not set" else "$it…" }
+                    val hostTag = frontedBackendHost.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    "$id$hostTag"
+                }
+            }
         }
     }
 }
@@ -245,7 +323,30 @@ data class AppSettings(
     val pingEnabled: Boolean = false,
     val pingSeconds: Int = 10,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
-    val cloudImportUrl: String = ""
+    val cloudImportUrl: String = "",
+    val cloudServerLocked: Boolean = false
+)
+
+data class UpdateReleaseInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val url: String,
+    val notes: String,
+    val serverName: String = "",
+    val serverVersion: String = ""
+)
+
+data class CloudNoticeInfo(
+    val id: String,
+    val title: String,
+    val message: String
+)
+
+data class ChangelogEntry(
+    val versionCode: Int,
+    val versionName: String,
+    val notes: String,
+    val recordedAtMillis: Long
 )
 
 enum class ConnectionState(val label: String) {

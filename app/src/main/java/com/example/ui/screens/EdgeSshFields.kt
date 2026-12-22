@@ -47,6 +47,8 @@ import com.example.ui.theme.StatusReconnecting
 fun EdgeSshEditorFields(
     draft: TunnelProfile,
     edgePortText: String,
+    hideCredentials: Boolean = false,
+    readOnly: Boolean = false,
     onEdgePortTextChange: (String) -> Unit,
     onDraftChange: (TunnelProfile) -> Unit,
     onOpenPayloadGenerator: () -> Unit
@@ -67,6 +69,7 @@ fun EdgeSshEditorFields(
             transportOptions.forEachIndexed { idx, (label, tls) ->
                 SegmentedButton(
                     selected = draft.edgeUseTls == tls,
+                    enabled = !readOnly,
                     onClick = {
                         val nextPort = if (tls) {
                             if (edgePortText == "80" || edgePortText.isBlank()) "443" else edgePortText
@@ -91,6 +94,7 @@ fun EdgeSshEditorFields(
             OutlinedTextField(
                 value = draft.edgeAddress,
                 onValueChange = { onDraftChange(draft.copy(edgeAddress = it)) },
+                enabled = !readOnly,
                 label = { Text("Edge / CDN address") },
                 placeholder = { Text("cdn.example.com or IP") },
                 singleLine = true,
@@ -101,6 +105,7 @@ fun EdgeSshEditorFields(
             OutlinedTextField(
                 value = edgePortText,
                 onValueChange = { raw -> onEdgePortTextChange(raw.filter(Char::isDigit).take(5)) },
+                enabled = !readOnly,
                 label = { Text("Port") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -113,6 +118,7 @@ fun EdgeSshEditorFields(
         OutlinedTextField(
             value = draft.edgeHost,
             onValueChange = { onDraftChange(draft.copy(edgeHost = it)) },
+            enabled = !readOnly,
             label = { Text("Host header (real backend)") },
             placeholder = { Text("ssh.yourdomain.com") },
             singleLine = true,
@@ -124,6 +130,7 @@ fun EdgeSshEditorFields(
         OutlinedTextField(
             value = draft.edgePath,
             onValueChange = { onDraftChange(draft.copy(edgePath = it)) },
+            enabled = !readOnly,
             label = { Text("Path") },
             placeholder = { Text("/") },
             singleLine = true,
@@ -145,6 +152,7 @@ fun EdgeSshEditorFields(
             OutlinedTextField(
                 value = draft.edgeSni,
                 onValueChange = { onDraftChange(draft.copy(edgeSni = it)) },
+                enabled = !readOnly,
                 label = { Text("SNI (separate from Host)") },
                 placeholder = { Text("safe-domain.example") },
                 singleLine = true,
@@ -168,6 +176,7 @@ fun EdgeSshEditorFields(
                 }
                 Switch(
                     checked = draft.edgeBypass,
+                    enabled = !readOnly,
                     onCheckedChange = { onDraftChange(draft.copy(edgeBypass = it)) },
                     modifier = Modifier.testTag("edge_bypass_switch")
                 )
@@ -192,7 +201,7 @@ fun EdgeSshEditorFields(
                 }
                 Switch(
                     checked = draft.edgeFakeSniEnabled && supportsFakeSni,
-                    enabled = supportsFakeSni,
+                    enabled = supportsFakeSni && !readOnly,
                     onCheckedChange = { onDraftChange(draft.copy(edgeFakeSniEnabled = it)) },
                     modifier = Modifier.testTag("edge_fake_sni_switch")
                 )
@@ -202,6 +211,7 @@ fun EdgeSshEditorFields(
                 OutlinedTextField(
                     value = draft.edgeFakeSniHost,
                     onValueChange = { onDraftChange(draft.copy(edgeFakeSniHost = it)) },
+                    enabled = !readOnly,
                     label = { Text("Decoy / Fake SNI domain") },
                     placeholder = { Text("decoy.example.com") },
                     singleLine = true,
@@ -226,6 +236,7 @@ fun EdgeSshEditorFields(
                 }
                 Switch(
                     checked = draft.allowInsecureCert,
+                    enabled = !readOnly,
                     onCheckedChange = { onDraftChange(draft.copy(allowInsecureCert = it)) }
                 )
             }
@@ -240,34 +251,44 @@ fun EdgeSshEditorFields(
             color = MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedTextField(
-            value = draft.username,
-            onValueChange = { onDraftChange(draft.copy(username = it)) },
-            label = { Text("SSH username") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("edge_ssh_user_input")
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = draft.password,
-            onValueChange = { onDraftChange(draft.copy(password = it)) },
-            label = { Text("SSH password") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                        contentDescription = stringResource(R.string.cd_toggle_password)
-                    )
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("edge_ssh_password_input")
-        )
+        if (hideCredentials) {
+            Text(
+                text = "Credentials are hidden in this locked profile.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            OutlinedTextField(
+                value = draft.username,
+                onValueChange = { onDraftChange(draft.copy(username = it)) },
+                enabled = !readOnly,
+                label = { Text("SSH username") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edge_ssh_user_input")
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = draft.password,
+                onValueChange = { onDraftChange(draft.copy(password = it)) },
+                enabled = !readOnly,
+                label = { Text("SSH password") },
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = stringResource(R.string.cd_toggle_password)
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edge_ssh_password_input")
+            )
+        }
     }
 
     // Optional Custom Payload Card
@@ -284,6 +305,7 @@ fun EdgeSshEditorFields(
             )
             FilledTonalButton(
                 onClick = onOpenPayloadGenerator,
+                enabled = !readOnly,
                 modifier = Modifier.testTag("edge_open_payload_generator")
             ) {
                 Icon(
@@ -299,6 +321,7 @@ fun EdgeSshEditorFields(
         OutlinedTextField(
             value = draft.edgePayload,
             onValueChange = { onDraftChange(draft.copy(edgePayload = it)) },
+            enabled = !readOnly,
             label = { Text("Leave blank for auto WebSocket Upgrade") },
             placeholder = { Text("GET [path] [protocol][crlf]Host: [edge_host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]") },
             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),

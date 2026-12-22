@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.WarningAmber
@@ -41,9 +42,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -136,11 +137,12 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp),
+                .widthIn(max = 600.dp)
+                .testTag("home_lazy_column"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Protocol Tabs: SSH | V2Ray
+            // Protocol Tabs: SSH | Edge SSH | V2Ray | Fronted TLS
             item {
                 val tabs = ProfileType.entries
                 val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
@@ -150,8 +152,9 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, border)
                 ) {
-                    TabRow(
+                    ScrollableTabRow(
                         selectedTabIndex = selectedIndex,
+                        edgePadding = 8.dp,
                         containerColor = Color.Transparent,
                         contentColor = MaterialTheme.colorScheme.primary,
                         indicator = { positions ->
@@ -175,7 +178,7 @@ fun HomeScreen(
                                         text = tab.label,
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
+                                            letterSpacing = 0.6.sp
                                         ),
                                         color = if (selectedTab == tab) {
                                             MaterialTheme.colorScheme.primary
@@ -490,11 +493,11 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Icon(
-                                    imageVector = Icons.Filled.Security,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    imageVector = if (activeProfile.isLocked) Icons.Filled.Lock else Icons.Filled.Security,
+                                    contentDescription = if (activeProfile.isLocked) "Locked profile" else null,
+                                    tint = if (activeProfile.isExpired()) StatusError else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -518,8 +521,26 @@ fun HomeScreen(
                         if (activeProfile.type == ProfileType.EDGE_SSH && activeProfile.edgeHost.isNotBlank()) {
                             ProfileMetaRow("Host", activeProfile.edgeHost)
                         }
+                        if (activeProfile.type == ProfileType.FRONTED_TLS && activeProfile.frontedBackendHost.isNotBlank()) {
+                            ProfileMetaRow("Backend", activeProfile.frontedBackendHost)
+                        }
                         ProfileMetaRow("Account", activeProfile.effectiveAccountLabel())
                         ProfileMetaRow("Routing", routingText)
+                        if (activeProfile.cloudConfigCode.isNotBlank()) {
+                            ProfileMetaRow("Cloud code", activeProfile.cloudConfigCode)
+                        }
+                        if (activeProfile.expiresAtMillis != null && activeProfile.expiresAtMillis > 0L) {
+                            val expStr = if (activeProfile.isExpired()) {
+                                "EXPIRED"
+                            } else {
+                                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                                    .format(java.util.Date(activeProfile.expiresAtMillis))
+                            }
+                            ProfileMetaRow("Expires", expStr)
+                        }
+                        if (activeProfile.profileNote.isNotBlank()) {
+                            ProfileMetaRow("Note", activeProfile.profileNote)
+                        }
                     }
                 }
             }
@@ -621,18 +642,32 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = profile.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (profile.isLocked) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = "Locked",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = if (profile.isExpired()) StatusError else StatusReconnecting
+                                        )
+                                    }
+                                }
+                                val cloudTag = profile.cloudConfigCode.takeIf { it.isNotBlank() }?.let { " · #$it" }.orEmpty()
+                                val expTag = if (profile.isExpired()) " · EXPIRED" else ""
                                 Text(
-                                    text = profile.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${profile.effectiveModeLabel()} · ${profile.effectiveServerLabel()}",
+                                    text = "${profile.effectiveModeLabel()} · ${profile.effectiveServerLabel()}$cloudTag$expTag",
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = JetBrainsMonoFontFamily
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (profile.isExpired()) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -642,10 +677,14 @@ fun HomeScreen(
                                 modifier = Modifier.testTag("edit_profile_${profile.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = stringResource(R.string.cd_edit_profile),
+                                    imageVector = if (profile.lockFlags.disableEditing) Icons.Filled.Lock else Icons.Filled.Edit,
+                                    contentDescription = if (profile.lockFlags.disableEditing) {
+                                        "Locked profile (view only)"
+                                    } else {
+                                        stringResource(R.string.cd_edit_profile)
+                                    },
                                     modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (profile.lockFlags.disableEditing) StatusReconnecting else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(
@@ -671,22 +710,38 @@ fun HomeScreen(
     profileToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { profileToDelete = null },
-            title = { Text("Delete profile?") },
-            text = { Text("Remove \"${target.name}\" from saved profiles?") },
+            title = { Text("Delete config?") },
+            text = {
+                Text(
+                    buildString {
+                        append("Are you sure you want to delete \"${target.name}\"?")
+                        if (target.isLocked) {
+                            append("\n\nThis locked config cannot be recovered unless you re-import it.")
+                        } else {
+                            append(" This action cannot be undone.")
+                        }
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         onDeleteProfile(target.id)
                         profileToDelete = null
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = StatusError)
+                    colors = ButtonDefaults.textButtonColors(contentColor = StatusError),
+                    modifier = Modifier.testTag("confirm_delete_profile_button")
                 ) {
                     Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) { Text("Cancel") }
-            }
+                TextButton(
+                    onClick = { profileToDelete = null },
+                    modifier = Modifier.testTag("cancel_delete_profile_button")
+                ) { Text("Cancel") }
+            },
+            modifier = Modifier.testTag("delete_profile_confirm_dialog")
         )
     }
 

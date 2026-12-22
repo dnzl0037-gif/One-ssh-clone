@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
 import com.example.model.ImportedConfigInfo
+import com.example.model.ProfileLockFlags
 import com.example.model.ProfileType
 import com.example.model.TunnelProfile
 import kotlinx.coroutines.Dispatchers
@@ -23,10 +25,13 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 /**
- * Handles import/export via clipboard, .mytunnel files, share links,
- * optional password-protected AES-GCM envelopes, and HTTPS-only cloud URLs.
+ * Handles import/export via clipboard, .onessh files (Download/MyTunnel/<name>.onessh),
+ * share links (mytunnel://, mytunnel-lock://, V2Ray URIs), HMAC-signed AES-GCM locked envelopes,
+ * and HTTPS-only URLs.
  */
 object ImportExportManager {
+
+    const val CONFIG_EXTENSION = ".onessh"
 
     sealed class ImportResult {
         data class Success(val info: ImportedConfigInfo) : ImportResult()
@@ -51,29 +56,93 @@ object ImportExportManager {
         includeCredentials: Boolean,
         password: String? = null,
         note: String = "",
-        expiresAtMillis: Long? = null
+        expiresAtMillis: Long? = null,
+        lockFlags: ProfileLockFlags = ProfileLockFlags(),
+        allowedDeviceIds: List<String> = emptyList()
     ): String {
+        val isLocked = !password.isNullOrBlank() ||
+            lockFlags.hideCredentials ||
+            lockFlags.disableEditing ||
+            lockFlags.disableSharing ||
+            lockFlags.requireMobileData ||
+            (expiresAtMillis != null && expiresAtMillis > 0L)
+
+        val stamped = profile.copy(
+            isLocked = isLocked,
+            lockFlags = lockFlags,
+            expiresAtMillis = expiresAtMillis,
+            profileNote = note.trim()
+        )
         val inner = JSONObject().apply {
             put("fmt", "mytunnel")
-            put("v", 1)
+            put("v", 2)
             put("enc", false)
             if (note.isNotBlank()) put("note", note.trim())
             if (expiresAtMillis != null && expiresAtMillis > 0L) put("exp", expiresAtMillis)
-            put("profiles", JSONArray().put(ProfileJsonCodec.encodeProfile(profile, includeCredentials)))
+            put("hideCreds", lockFlags.hideCredentials)
+            put("disableEdit", lockFlags.disableEditing)
+            put("disableShare", lockFlags.disableSharing)
+            put("requireMobile", lockFlags.requireMobileData)
+            if (allowedDeviceIds.isNotEmpty()) put("devices", JSONArray(allowedDeviceIds))
+            put("profiles", JSONArray().put(ProfileJsonCodec.encodeProfile(stamped, includeCredentials)))
         }.toString(2)
 
         return if (!password.isNullOrBlank()) {
-            CryptoStorage.encryptWithPassword(inner, password, note, expiresAtMillis)
+            CryptoStorage.encryptWithPassword(
+                plaintext = inner,
+                password = password,
+                note = note,
+                expiresAtMillis = expiresAtMillis,
+                lockFlags = lockFlags,
+                allowedDeviceIds = allowedDeviceIds
+            )
         } else {
             inner
         }
     }
 
-    fun parseImportText(rawText: String, password: String? = null): ImportResult {
+    fun buildShareLink(
+        profile: TunnelProfile,
+        includeCredentials: Boolean,
+        password: String? = null,
+        note: String = "",
+        expiresAtMillis: Long? = null,
+        lockFlags: ProfileLockFlags = ProfileLockFlags()
+    ): String {
+        val isLocked = !password.isNullOrBlank() ||
+            lockFlags.hideCredentials ||
+            lockFlags.disableEditing ||
+            lockFlags.disableSharing ||
+            lockFlags.requireMobileData ||
+            (expiresAtMillis != null && expiresAtMillis > 0L)
+
+        if (!isLocked && profile.type == ProfileType.V2RAY) {
+            return V2RayParser.exportLink(profile.name, profile.v2rayConfig, includeCredentials)
+        }
+        val json = exportProfileContent(
+            profile = profile,
+            includeCredentials = includeCredentials,
+            password = password,
+            note = note,
+            expiresAtMillis = expiresAtMillis,
+            lockFlags = lockFlags
+        )
+        val b64 = Base64.encodeToString(
+            json.toByteArray(StandardCharsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        val scheme = if (isLocked) "mytunnel-lock://" else "mytunnel://"
+        return "$scheme$b64"
+    }
+
+    fun parseImportText(
+        rawText: String,
+        password: String? = null,
+        currentDeviceId: String? = null
+    ): ImportResult {
         val text = rawText.trim()
         if (text.isEmpty()) return ImportResult.Error("Nothing to import")
 
-        // Check if it's a JSON envelope or custom Xray JSON
         if (text.startsWith("{")) {
             return try {
                 val obj = JSONObject(text)
@@ -81,25 +150,94 @@ object ImportExportManager {
                     val exp = obj.optLong("exp", 0L).takeIf { it > 0L }
                     val note = obj.optString("note", "")
                     if (exp != null && System.currentTimeMillis() > exp) {
-                        return ImportResult.Error("This config file has expired")
+                        return ImportResult.Error("This profile has expired")
                     }
+                    val devicesArr = obj.optJSONArray("devices")
+                    if (devicesArr != null && devicesArr.length() > 0 && !currentDeviceId.isNullOrBlank()) {
+                        val allowed = buildList {
+                            for (i in 0 until devicesArr.length()) {
+                                devicesArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }
+                        if (allowed.isNotEmpty() && currentDeviceId !in allowed) {
+                            return ImportResult.Error("Device not authorised")
+                        }
+                    }
+
+                    val outerFlags = ProfileLockFlags(
+                        hideCredentials = obj.optBoolean("hideCreds", false),
+                        disableEditing = obj.optBoolean("disableEdit", false),
+                        disableSharing = obj.optBoolean("disableShare", false),
+                        requireMobileData = obj.optBoolean("requireMobile", false)
+                    )
+
                     if (obj.optBoolean("enc", false)) {
                         if (password.isNullOrBlank()) {
                             return ImportResult.NeedsPassword(obj, note, exp)
                         }
                         val decrypted = try {
                             CryptoStorage.decryptWithPassword(obj, password)
+                        } catch (_: SecurityException) {
+                            return ImportResult.Error("Invalid signature or wrong password")
                         } catch (_: Exception) {
-                            return ImportResult.Error("Wrong config password")
+                            return ImportResult.Error("Configuration could not be decrypted.")
                         }
-                        return parseImportText(decrypted)
+                        return when (val inner = parseImportText(decrypted, null, currentDeviceId)) {
+                            is ImportResult.Success -> {
+                                val enforced = inner.info.profiles.map { p ->
+                                    val mergedFlags = ProfileLockFlags(
+                                        hideCredentials = p.lockFlags.hideCredentials || outerFlags.hideCredentials,
+                                        disableEditing = p.lockFlags.disableEditing || outerFlags.disableEditing,
+                                        disableSharing = p.lockFlags.disableSharing || outerFlags.disableSharing,
+                                        requireMobileData = p.lockFlags.requireMobileData || outerFlags.requireMobileData
+                                    )
+                                    p.copy(
+                                        isLocked = p.isLocked ||
+                                            mergedFlags.hideCredentials ||
+                                            mergedFlags.disableEditing ||
+                                            mergedFlags.disableSharing ||
+                                            mergedFlags.requireMobileData ||
+                                            exp != null,
+                                        lockFlags = mergedFlags,
+                                        expiresAtMillis = exp ?: p.expiresAtMillis,
+                                        profileNote = note.ifBlank { p.profileNote }
+                                    )
+                                }
+                                ImportResult.Success(
+                                    inner.info.copy(
+                                        profiles = enforced,
+                                        note = note.ifBlank { inner.info.note },
+                                        expiresAtMillis = exp ?: inner.info.expiresAtMillis
+                                    )
+                                )
+                            }
+                            else -> inner
+                        }
                     }
+
                     val profilesArr = obj.optJSONArray("profiles")
                     val list = mutableListOf<TunnelProfile>()
                     if (profilesArr != null) {
                         for (i in 0 until profilesArr.length()) {
                             profilesArr.optJSONObject(i)?.let {
-                                list += ProfileJsonCodec.decodeProfile(it)
+                                val decoded = ProfileJsonCodec.decodeProfile(it)
+                                val mergedFlags = ProfileLockFlags(
+                                    hideCredentials = decoded.lockFlags.hideCredentials || outerFlags.hideCredentials,
+                                    disableEditing = decoded.lockFlags.disableEditing || outerFlags.disableEditing,
+                                    disableSharing = decoded.lockFlags.disableSharing || outerFlags.disableSharing,
+                                    requireMobileData = decoded.lockFlags.requireMobileData || outerFlags.requireMobileData
+                                )
+                                list += decoded.copy(
+                                    isLocked = decoded.isLocked ||
+                                        mergedFlags.hideCredentials ||
+                                        mergedFlags.disableEditing ||
+                                        mergedFlags.disableSharing ||
+                                        mergedFlags.requireMobileData ||
+                                        exp != null,
+                                    lockFlags = mergedFlags,
+                                    expiresAtMillis = exp ?: decoded.expiresAtMillis,
+                                    profileNote = note.ifBlank { decoded.profileNote }
+                                )
                             }
                         }
                     } else if (obj.has("type")) {
@@ -120,7 +258,7 @@ object ImportExportManager {
                         v2rayConfig = parsed.second
                     )
                     ImportResult.Success(ImportedConfigInfo(listOf(profile)))
-                } else if (obj.has("type") && (obj.has("sshHost") || obj.has("v2rayConfig"))) {
+                } else if (obj.has("type") && (obj.has("sshHost") || obj.has("v2rayConfig") || obj.has("frontedEdgeHost"))) {
                     ImportResult.Success(ImportedConfigInfo(listOf(ProfileJsonCodec.decodeProfile(obj))))
                 } else {
                     ImportResult.Error("Unrecognized JSON format")
@@ -130,17 +268,19 @@ object ImportExportManager {
             }
         }
 
-        // Check mytunnel:// deep link
-        if (text.startsWith("mytunnel://", ignoreCase = true)) {
+        // Check mytunnel:// or mytunnel-lock:// deep link
+        if (text.startsWith("mytunnel://", ignoreCase = true) ||
+            text.startsWith("mytunnel-lock://", ignoreCase = true)
+        ) {
             val payload = text.substringAfter("://").trim()
             val decoded = try {
                 val clean = payload.replace("-", "+").replace("_", "/")
                 val pad = when (clean.length % 4) { 2 -> "$clean=="; 3 -> "$clean="; else -> clean }
-                String(android.util.Base64.decode(pad, android.util.Base64.DEFAULT), StandardCharsets.UTF_8)
+                String(Base64.decode(pad, Base64.DEFAULT), StandardCharsets.UTF_8)
             } catch (_: Exception) {
-                return ImportResult.Error("Invalid mytunnel:// link")
+                return ImportResult.Error("Invalid share link")
             }
-            return parseImportText(decoded, password)
+            return parseImportText(decoded, password, currentDeviceId)
         }
 
         // Check V2Ray share links (supports multi-line lists)
@@ -158,7 +298,7 @@ object ImportExportManager {
         return if (imported.isNotEmpty()) {
             ImportResult.Success(ImportedConfigInfo(imported))
         } else {
-            ImportResult.Error("Paste a valid V2Ray link or .mytunnel config")
+            ImportResult.Error("Paste a valid V2Ray link, mytunnel-lock:// link, or $CONFIG_EXTENSION config")
         }
     }
 
@@ -179,16 +319,16 @@ object ImportExportManager {
     }
 
     /**
-     * Saves to Download/MyTunnel/<name>.mytunnel using MediaStore on Android 10+.
+     * Saves to Download/MyTunnel/<name>.onessh using MediaStore on Android 10+.
      * Falls back to clipboard if storage write fails.
      */
-    fun saveMyTunnelFile(context: Context, profileName: String, content: String): String {
+    fun saveConfigFile(context: Context, profileName: String, content: String): String {
         val safeName = profileName
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .trim('_')
             .ifBlank { "profile" }
             .take(48)
-        val fileName = "$safeName.mytunnel"
+        val fileName = "$safeName$CONFIG_EXTENSION"
 
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

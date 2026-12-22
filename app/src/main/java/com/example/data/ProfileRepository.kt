@@ -4,15 +4,20 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.model.AppSettings
 import com.example.model.AppThemeMode
+import com.example.model.ChangelogEntry
 import com.example.model.TunnelProfile
+import com.example.model.UpdateReleaseInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 /**
  * Persists encrypted profiles (AES/GCM via Android Keystore), app settings,
- * SSH host key fingerprints (TOFU), cumulative traffic counters, and one-time flags.
+ * SSH host key fingerprints (TOFU), cumulative traffic counters, update/notice cache,
+ * and changelog history.
  */
 class ProfileRepository(private val context: Context) {
     private val profilesFile = File(context.filesDir, "profiles.enc")
@@ -35,6 +40,9 @@ class ProfileRepository(private val context: Context) {
 
     private val _totalTxBytes = MutableStateFlow(prefs.getLong(KEY_TOTAL_TX, 0L))
     val totalTxBytes: StateFlow<Long> = _totalTxBytes.asStateFlow()
+
+    private val _changelog = MutableStateFlow(loadChangelog())
+    val changelog: StateFlow<List<ChangelogEntry>> = _changelog.asStateFlow()
 
     init {
         loadProfiles()
@@ -137,6 +145,7 @@ class ProfileRepository(private val context: Context) {
         _settings.value = AppSettings()
         _totalRxBytes.value = 0L
         _totalTxBytes.value = 0L
+        _changelog.value = emptyList()
     }
 
     private fun loadSettings(): AppSettings {
@@ -152,7 +161,8 @@ class ProfileRepository(private val context: Context) {
             pingEnabled = prefs.getBoolean(KEY_PING_ENABLED, false),
             pingSeconds = prefs.getInt(KEY_PING_SECONDS, 10).coerceIn(3, 300),
             themeMode = AppThemeMode.fromId(prefs.getString(KEY_THEME, AppThemeMode.DARK.id) ?: AppThemeMode.DARK.id),
-            cloudImportUrl = prefs.getString(KEY_CLOUD_URL, "") ?: ""
+            cloudImportUrl = prefs.getString(KEY_CLOUD_URL, "") ?: "",
+            cloudServerLocked = prefs.getBoolean(KEY_CLOUD_LOCKED, false)
         )
     }
 
@@ -176,6 +186,7 @@ class ProfileRepository(private val context: Context) {
             .putInt(KEY_PING_SECONDS, clamped.pingSeconds)
             .putString(KEY_THEME, clamped.themeMode.id)
             .putString(KEY_CLOUD_URL, clamped.cloudImportUrl)
+            .putBoolean(KEY_CLOUD_LOCKED, clamped.cloudServerLocked)
             .apply()
     }
 
@@ -214,6 +225,77 @@ class ProfileRepository(private val context: Context) {
         prefs.edit().putBoolean(KEY_BATTERY_OFFERED, true).apply()
     }
 
+    fun getLastUpdateCheckMillis(): Long = prefs.getLong(KEY_UPDATE_CHECKED_AT, 0L)
+
+    fun setLastUpdateCheckMillis(ts: Long) {
+        prefs.edit().putLong(KEY_UPDATE_CHECKED_AT, ts).apply()
+    }
+
+    fun getDismissedUpdateVersionCode(): Int = prefs.getInt(KEY_DISMISSED_VERSION, 0)
+
+    fun setDismissedUpdateVersionCode(versionCode: Int) {
+        prefs.edit().putInt(KEY_DISMISSED_VERSION, versionCode).apply()
+    }
+
+    fun isNoticeShown(noticeId: String): Boolean {
+        val shown = prefs.getStringSet(KEY_SHOWN_NOTICES, emptySet()) ?: emptySet()
+        return noticeId in shown
+    }
+
+    fun markNoticeShown(noticeId: String) {
+        val shown = (prefs.getStringSet(KEY_SHOWN_NOTICES, emptySet()) ?: emptySet()).toMutableSet()
+        shown.add(noticeId)
+        prefs.edit().putStringSet(KEY_SHOWN_NOTICES, shown).apply()
+    }
+
+    fun recordChangelogFromUpdate(info: UpdateReleaseInfo) {
+        if (info.notes.isBlank()) return
+        val existing = _changelog.value.filterNot { it.versionCode == info.versionCode }.toMutableList()
+        existing.add(
+            0,
+            ChangelogEntry(
+                versionCode = info.versionCode,
+                versionName = info.versionName,
+                notes = info.notes.trim(),
+                recordedAtMillis = System.currentTimeMillis()
+            )
+        )
+        val trimmed = existing.take(20)
+        _changelog.value = trimmed
+        val arr = JSONArray()
+        trimmed.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("versionCode", e.versionCode)
+                put("versionName", e.versionName)
+                put("notes", e.notes)
+                put("recordedAtMillis", e.recordedAtMillis)
+            })
+        }
+        prefs.edit().putString(KEY_CHANGELOG_JSON, arr.toString()).apply()
+    }
+
+    private fun loadChangelog(): List<ChangelogEntry> {
+        val raw = prefs.getString(KEY_CHANGELOG_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        ChangelogEntry(
+                            versionCode = o.optInt("versionCode", 0),
+                            versionName = o.optString("versionName", ""),
+                            notes = o.optString("notes", ""),
+                            recordedAtMillis = o.optLong("recordedAtMillis", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     companion object {
         private const val KEY_VPN_MODE = "vpn_mode"
         private const val KEY_EXCLUDED_APPS = "excluded_apps"
@@ -226,8 +308,13 @@ class ProfileRepository(private val context: Context) {
         private const val KEY_PING_SECONDS = "ping_seconds"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_CLOUD_URL = "cloud_import_url"
+        private const val KEY_CLOUD_LOCKED = "cloud_server_locked"
         private const val KEY_TOTAL_RX = "total_rx"
         private const val KEY_TOTAL_TX = "total_tx"
         private const val KEY_BATTERY_OFFERED = "battery_offered"
+        private const val KEY_UPDATE_CHECKED_AT = "update_checked_at"
+        private const val KEY_DISMISSED_VERSION = "dismissed_update_version"
+        private const val KEY_SHOWN_NOTICES = "shown_notices"
+        private const val KEY_CHANGELOG_JSON = "changelog_history"
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Home
@@ -67,15 +68,21 @@ import com.example.model.ConnectionState
 import com.example.service.TunnelService
 import com.example.ui.AppScreen
 import com.example.ui.TunnelViewModel
+import com.example.ui.dialogs.CloudNoticeDialog
 import com.example.ui.dialogs.ExportConfigDialog
 import com.example.ui.dialogs.ImportConfigDialog
 import com.example.ui.dialogs.PasswordUnlockDialog
+import com.example.ui.dialogs.UpdateAvailableDialog
+import com.example.ui.screens.ChangelogScreen
+import com.example.ui.screens.CloudDiagnosticsScreen
+import com.example.ui.screens.CloudServicesScreen
 import com.example.ui.screens.EditProfileScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MyTunnelTheme
 import com.example.ui.theme.StatusError
+import com.example.util.ApkUpdater
 
 class MainActivity : ComponentActivity() {
     private val viewModel: TunnelViewModel by viewModels()
@@ -107,7 +114,7 @@ class MainActivity : ComponentActivity() {
         val uri = intent.data ?: return
         val scheme = uri.scheme?.lowercase().orEmpty()
         when (scheme) {
-            "mytunnel", "vless", "vmess", "trojan", "ss" -> {
+            "mytunnel", "mytunnel-lock", "vless", "vmess", "trojan", "ss" -> {
                 viewModel.importFromText(uri.toString())
             }
             "content", "file" -> {
@@ -162,9 +169,20 @@ private fun MyTunnelRoot(
     val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val pendingPasswordImport by viewModel.pendingPasswordImport.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
+    val cloudServers by viewModel.cloudServers.collectAsStateWithLifecycle()
+    val cloudDiagnostics by viewModel.cloudDiagnostics.collectAsStateWithLifecycle()
+    val cloudBusy by viewModel.cloudBusy.collectAsStateWithLifecycle()
+    val uploadedReceipt by viewModel.uploadedReceipt.collectAsStateWithLifecycle()
+    val updateDialogInfo by viewModel.updateDialogInfo.collectAsStateWithLifecycle()
+    val activeNotice by viewModel.activeNotice.collectAsStateWithLifecycle()
+    val changelog by viewModel.changelog.collectAsStateWithLifecycle()
+    val integrityStatus by viewModel.integrityStatus.collectAsStateWithLifecycle()
 
     val activeProfile = remember(profiles, activeProfileId) {
         profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+    }
+    val activeCloudServer = remember(cloudServers) {
+        cloudServers.firstOrNull { it.isActive } ?: cloudServers.firstOrNull()
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -202,6 +220,10 @@ private fun MyTunnelRoot(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.checkUpdatesAndNotices(manual = false)
+    }
+
     LaunchedEffect(snackbarMsg) {
         val msg = snackbarMsg ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -213,12 +235,20 @@ private fun MyTunnelRoot(
             TunnelService.stop(context)
             return
         }
+        val integrity = viewModel.verifyIntegrityNow()
+        if (!integrity.isValid) {
+            viewModel.showSnackbar(integrity.message.ifBlank { context.getString(R.string.msg_copy_modified) })
+            return
+        }
         val profile = activeProfile
         if (profile == null) {
             viewModel.showSnackbar("Create or import a profile first")
             return
         }
-        // First-connect battery optimization prompt (offered once)
+        if (profile.isExpired()) {
+            viewModel.showSnackbar(context.getString(R.string.msg_profile_expired))
+            return
+        }
         if (!viewModel.repository.hasOfferedBatteryOptimization()) {
             viewModel.repository.markBatteryOptimizationOffered()
             showBatteryPrompt = true
@@ -256,8 +286,47 @@ private fun MyTunnelRoot(
             SettingsScreen(
                 settings = settings,
                 installedApps = installedApps,
+                activeCloudServer = activeCloudServer,
+                deviceId = viewModel.deviceId,
+                integrityStatus = integrityStatus,
                 onUpdateSettings = { viewModel.updateSettings(it) },
                 onLoadInstalledApps = { viewModel.loadInstalledApps() },
+                onOpenCloudServices = { viewModel.navigateTo(AppScreen.CLOUD_SERVICES) },
+                onOpenCloudDiagnostics = { viewModel.navigateTo(AppScreen.CLOUD_DIAGNOSTICS) },
+                onCheckUpdates = { viewModel.checkUpdatesAndNotices(manual = true) },
+                onOpenChangelog = { viewModel.navigateTo(AppScreen.CHANGELOG) },
+                onBack = { viewModel.goBack() }
+            )
+        }
+        AppScreen.CLOUD_SERVICES -> {
+            CloudServicesScreen(
+                servers = cloudServers,
+                deviceId = viewModel.deviceId,
+                isBusy = cloudBusy,
+                onSelectServer = { viewModel.selectCloudServer(it) },
+                onSaveServer = { viewModel.saveCloudServer(it) },
+                onRemoveServer = { viewModel.removeCloudServer(it) },
+                onTestConnection = { viewModel.testCloudConnection(it) },
+                onRefreshServer = { viewModel.refreshCloudServer(it) },
+                onOpenDiagnostics = { viewModel.navigateTo(AppScreen.CLOUD_DIAGNOSTICS) },
+                onCopyDeviceId = { viewModel.copyDeviceId() },
+                onBack = { viewModel.goBack() }
+            )
+        }
+        AppScreen.CLOUD_DIAGNOSTICS -> {
+            CloudDiagnosticsScreen(
+                report = cloudDiagnostics,
+                isBusy = cloudBusy,
+                onRunDiagnostics = { viewModel.testCloudConnection(null) },
+                onCopyReport = { viewModel.copyDiagnosticsReport() },
+                onShareReport = { viewModel.shareDiagnosticsReport() },
+                onBack = { viewModel.goBack() }
+            )
+        }
+        AppScreen.CHANGELOG -> {
+            ChangelogScreen(
+                entries = changelog,
+                onCheckUpdatesNow = { viewModel.checkUpdatesAndNotices(manual = true) },
                 onBack = { viewModel.goBack() }
             )
         }
@@ -316,10 +385,19 @@ private fun MyTunnelRoot(
                                         DropdownMenuItem(
                                             text = { Text("Export config") },
                                             leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
-                                            enabled = activeProfile != null,
+                                            enabled = activeProfile != null && !activeProfile.lockFlags.disableSharing,
                                             onClick = {
                                                 menuExpanded = false
+                                                viewModel.clearUploadedReceipt()
                                                 showExportDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Cloud Services") },
+                                            leadingIcon = { Icon(Icons.Filled.Cloud, null) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                viewModel.navigateTo(AppScreen.CLOUD_SERVICES)
                                             }
                                         )
                                         DropdownMenuItem(
@@ -340,7 +418,7 @@ private fun MyTunnelRoot(
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Reset profile") },
-                                            enabled = activeProfile != null,
+                                            enabled = activeProfile != null && !activeProfile.lockFlags.disableEditing,
                                             onClick = {
                                                 menuExpanded = false
                                                 confirmResetProfile = true
@@ -378,6 +456,12 @@ private fun MyTunnelRoot(
                                     onClick = { },
                                     icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
                                     label = { Text("Home") }
+                                )
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.navigateTo(AppScreen.CLOUD_SERVICES) },
+                                    icon = { Icon(Icons.Filled.Cloud, contentDescription = "Cloud") },
+                                    label = { Text("Cloud") }
                                 )
                                 NavigationRailItem(
                                     selected = false,
@@ -432,6 +516,7 @@ private fun MyTunnelRoot(
     if (showImportDialog) {
         ImportConfigDialog(
             initialCloudUrl = settings.cloudImportUrl,
+            activeCloudServer = activeCloudServer,
             onDismiss = { showImportDialog = false },
             onImportFromClipboard = {
                 val clip = ImportExportManager.readClipboard(context)
@@ -442,21 +527,43 @@ private fun MyTunnelRoot(
                 filePickerLauncher.launch(arrayOf("application/octet-stream", "text/plain", "*/*"))
             },
             onImportText = { viewModel.importFromText(it) },
-            onImportCloudUrl = { viewModel.importFromCloudUrl(it) }
+            onImportCloudCode = { viewModel.importFromCloudCode(it) },
+            onImportCloudUrl = { viewModel.importFromCloudUrl(it) },
+            onOpenCloudServices = { viewModel.navigateTo(AppScreen.CLOUD_SERVICES) }
         )
     }
 
     if (showExportDialog && activeProfile != null) {
         ExportConfigDialog(
             profile = activeProfile,
+            activeCloudServer = activeCloudServer,
+            deviceId = viewModel.deviceId,
+            cloudBusy = cloudBusy,
+            uploadedReceipt = uploadedReceipt,
             onDismiss = { showExportDialog = false },
-            onCopyLink = { includeCreds -> viewModel.exportCopyLink(activeProfile, includeCreds) },
-            onSaveFile = { includeCreds, pass, note, exp ->
-                viewModel.exportSaveFile(activeProfile, includeCreds, pass, note, exp)
+            onCopyLink = { includeCreds, pass, note, exp, flags ->
+                viewModel.exportCopyLink(activeProfile, includeCreds, pass, note, exp, flags)
             },
-            onShare = { includeCreds, pass, note, exp ->
-                viewModel.exportShare(activeProfile, includeCreds, pass, note, exp)
-            }
+            onSaveFile = { includeCreds, pass, note, exp, flags, devIds ->
+                viewModel.exportSaveFile(activeProfile, includeCreds, pass, note, exp, flags, devIds)
+            },
+            onShare = { includeCreds, pass, note, exp, flags, devIds ->
+                viewModel.exportShare(activeProfile, includeCreds, pass, note, exp, flags, devIds)
+            },
+            onPublishToCloud = { options ->
+                viewModel.exportToCloud(activeProfile, options)
+            },
+            onCopyUploadedCode = { code ->
+                viewModel.copyText("Cloud code", code)
+            },
+            onShareUploadedCode = { receipt ->
+                val text = buildString {
+                    appendLine("MyTunnel Cloud Config Code: ${receipt.code}")
+                    if (receipt.shareUrl.isNotBlank()) appendLine(receipt.shareUrl)
+                }
+                ImportExportManager.shareText(context, "Cloud code ${receipt.code}", text)
+            },
+            onOpenCloudServices = { viewModel.navigateTo(AppScreen.CLOUD_SERVICES) }
         )
     }
 
@@ -465,6 +572,36 @@ private fun MyTunnelRoot(
             pending = pending,
             onUnlock = { viewModel.submitPasswordForImport(it) },
             onDismiss = { viewModel.cancelPasswordImport() }
+        )
+    }
+
+    updateDialogInfo?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            onUpdateNow = {
+                viewModel.dismissUpdateDialog(rememberForVersion = false)
+                if (info.url.isNotBlank()) {
+                    ApkUpdater.downloadAndInstallApk(
+                        context = context,
+                        apkUrl = info.url,
+                        versionName = info.versionName
+                    ) { msg -> viewModel.showSnackbar(msg) }
+                } else {
+                    viewModel.showSnackbar("No download URL provided by update server")
+                }
+            },
+            onRetryOpenBrowser = {
+                viewModel.dismissUpdateDialog(rememberForVersion = false)
+                ApkUpdater.openUrlInBrowser(context, info.url)
+            },
+            onDismissLater = { viewModel.dismissUpdateDialog(rememberForVersion = true) }
+        )
+    }
+
+    activeNotice?.let { notice ->
+        CloudNoticeDialog(
+            notice = notice,
+            onAcknowledge = { viewModel.dismissNotice() }
         )
     }
 
@@ -491,7 +628,7 @@ private fun MyTunnelRoot(
         AlertDialog(
             onDismissRequest = { confirmClearAll = false },
             title = { Text("Clear all data?") },
-            text = { Text("Delete all profiles, settings, saved host keys, and usage totals?") },
+            text = { Text("Delete all profiles, settings, cloud state, saved host keys, and usage totals?") },
             confirmButton = {
                 TextButton(
                     onClick = {

@@ -10,9 +10,13 @@
     <string name="msg_err_ssh_user">Enter your SSH username</string>
     <string name="msg_err_edge_address">Enter the Edge / CDN address</string>
     <string name="msg_err_edge_host">Enter the Host header domain</string>
+    <string name="msg_err_fronted_edge">Enter the Edge IP or CDN host</string>
+    <string name="msg_err_fronted_host">Enter the Backend Host header</string>
     <string name="msg_err_v2ray_link">Paste a valid V2Ray link</string>
     <string name="msg_auth_failed">Wrong SSH username or password</string>
     <string name="msg_xray_failed">V2Ray engine did not start (check the link)</string>
+    <string name="msg_profile_expired">This profile has expired</string>
+    <string name="msg_copy_modified">This copy was modified</string>
     <string name="cd_menu">Menu</string>
     <string name="cd_back">Back</string>
     <string name="cd_connect">Connect tunnel</string>

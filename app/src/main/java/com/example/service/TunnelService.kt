@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.VpnService
 import android.net.wifi.WifiManager
@@ -31,6 +33,13 @@ import com.example.tunnel.UdpGwRelay
 import com.example.tunnel.XrayEngine
 import com.example.util.DeviceProfile
 import com.jcraft.jsch.JSchException
+import com.mytunnel.tunnel.edge.EdgeConnectionState
+import com.mytunnel.tunnel.edge.EdgeCredentialStore
+import com.mytunnel.tunnel.edge.EdgeEngine
+import com.mytunnel.tunnel.edge.EdgeProfileAdapter
+import com.mytunnel.tunnel.proxy.HttpProxyEngine
+import com.mytunnel.tunnel.proxy.Socks5Engine
+import com.mytunnel.tunnel.vpn.HevVpnController
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -47,8 +57,8 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground VpnService managing SSH/V2Ray engines, local SOCKS5/HTTP proxies,
- * hev-socks5-tunnel packet engine, wake/Wi-Fi locks, keep-alive pings, and auto-reconnect.
+ * Foreground VpnService managing SSH/V2Ray engines, independent Edge SSH engine,
+ * local SOCKS5/HTTP proxies, hev-socks5-tunnel packet engine, wake/Wi-Fi locks, keep-alive pings, and auto-reconnect.
  */
 class TunnelService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,6 +74,11 @@ class TunnelService : VpnService() {
     private var socksProxy: LocalSocks5Proxy? = null
     private var httpProxy: LocalHttpProxy? = null
     private var udpGwRelay: UdpGwRelay? = null
+
+    private var edgeEngine: EdgeEngine? = null
+    private var edgeSocksEngine: Socks5Engine? = null
+    private var edgeHttpEngine: HttpProxyEngine? = null
+    private var edgeVpnController: HevVpnController? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -91,6 +106,20 @@ class TunnelService : VpnService() {
                 if (profile == null) {
                     TunnelRuntimeState.log("No active profile selected", LogLevel.ERROR)
                     TunnelRuntimeState.setErrorBanner("Select or create a profile first")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (profile.isExpired()) {
+                    val msg = "This profile has expired"
+                    TunnelRuntimeState.log(msg, LogLevel.ERROR)
+                    TunnelRuntimeState.setErrorBanner(msg)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (profile.lockFlags.requireMobileData && !isMobileDataActive()) {
+                    val msg = "Mobile data required for this locked profile"
+                    TunnelRuntimeState.log(msg, LogLevel.ERROR)
+                    TunnelRuntimeState.setErrorBanner(msg)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -134,11 +163,109 @@ class TunnelService : VpnService() {
             TunnelRuntimeState.setHotspotAddress(null)
         }
 
-        if (profile.type == ProfileType.V2RAY) {
-            runV2RayLoop(profile, settings, app)
-        } else {
-            runSshLoop(profile, settings, workers, app)
+        when {
+            profile.usesV2RayEngine() -> runV2RayLoop(profile, settings, app)
+            profile.type == ProfileType.EDGE_SSH -> runEdgeLoop(profile, settings, workers, app)
+            else -> runSshLoop(profile, settings, workers, app)
         }
+    }
+
+    private suspend fun runEdgeLoop(
+        profile: TunnelProfile,
+        settings: AppSettings,
+        workers: Int,
+        app: MyTunnelApp
+    ) {
+        val bindAddr = if (settings.shareHotspot) "0.0.0.0" else "127.0.0.1"
+        val (edgeConfig, edgeCreds) = EdgeProfileAdapter.fromTunnelProfile(profile)
+        runCatching {
+            EdgeCredentialStore(this).saveCredentials(edgeConfig.id, edgeCreds)
+        }
+
+        val engine = EdgeEngine(
+            repository = app.repository,
+            protectSocket = { sock: Socket -> if (settings.vpnMode) protect(sock) else true },
+            onLog = { msg, lvl -> TunnelRuntimeState.log(msg, lvl) },
+            onBanner = { banner -> TunnelRuntimeState.setBannerMessage(banner) }
+        )
+        edgeEngine = engine
+
+        var proxiesAndVpnStarted = false
+        var hevRunning = false
+
+        engine.start(edgeConfig, edgeCreds)
+
+        engine.status.collectLatest { snap ->
+            if (isStopping.get()) return@collectLatest
+            when (snap.state) {
+                EdgeConnectionState.CONNECTED -> {
+                    if (!proxiesAndVpnStarted && snap.verifiedConnected) {
+                        val socks = Socks5Engine(
+                            bindAddress = bindAddr,
+                            port = settings.socksPort,
+                            workerThreads = workers,
+                            streamOpener = { host, port, timeout ->
+                                engine.openTcpStream(host, port, timeout)
+                            },
+                            onLog = { msg, lvl -> TunnelRuntimeState.log(msg, lvl) }
+                        ).also { it.start() }
+                        edgeSocksEngine = socks
+
+                        val http = HttpProxyEngine(
+                            bindAddress = bindAddr,
+                            port = settings.httpPort,
+                            workerThreads = workers,
+                            streamOpener = { host, port, timeout ->
+                                engine.openTcpStream(host, port, timeout)
+                            },
+                            onLog = { msg, lvl -> TunnelRuntimeState.log(msg, lvl) }
+                        ).also { it.start() }
+                        edgeHttpEngine = http
+
+                        if (settings.vpnMode) {
+                            val vpnCtrl = HevVpnController(
+                                service = this,
+                                onLog = { msg, lvl -> TunnelRuntimeState.log(msg, lvl) }
+                            )
+                            edgeVpnController = vpnCtrl
+                            hevRunning = vpnCtrl.startTun(
+                                sessionName = "MyTunnel · ${profile.name}",
+                                settings = settings,
+                                udpOverTun = false,
+                                onNetworkChanged = { engine.onNetworkChanged() }
+                            )
+                        }
+                        proxiesAndVpnStarted = true
+                        startStatsLoop(app, usingNativeHev = hevRunning)
+                        startKeepAlivePingLoop(settings)
+                    }
+                    val statusText = formatConnectedNotification(profile, settings, hevRunning)
+                    updateNotification(statusText)
+                    TunnelRuntimeState.setConnectionState(ConnectionState.CONNECTED, statusText)
+                }
+                EdgeConnectionState.ERROR -> {
+                    val errText = snap.detail.ifBlank { snap.errorCategory.defaultMessage }
+                    TunnelRuntimeState.log("Edge failure: $errText", LogLevel.ERROR)
+                    TunnelRuntimeState.setErrorBanner(errText)
+                    stopTunnel(errText)
+                }
+                EdgeConnectionState.DISCONNECTED -> Unit
+                else -> {
+                    val uiState = snap.state.toUiConnectionState()
+                    val detail = snap.detail.ifBlank { snap.statusMessage }
+                    updateNotification("${profile.type.label} · ${uiState.label.lowercase()}")
+                    TunnelRuntimeState.setConnectionState(uiState, detail)
+                }
+            }
+        }
+    }
+
+    private fun isMobileDataActive(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
     private suspend fun runV2RayLoop(
@@ -499,6 +626,15 @@ class TunnelService : VpnService() {
         mainJob?.cancel()
 
         serviceScope.launch(Dispatchers.IO) {
+            runCatching { edgeVpnController?.stopTun() }
+            edgeVpnController = null
+            edgeSocksEngine?.stop()
+            edgeSocksEngine = null
+            edgeHttpEngine?.stop()
+            edgeHttpEngine = null
+            edgeEngine?.stop(reason)
+            edgeEngine = null
+
             try {
                 TProxyService.stopSafely()
             } catch (_: Exception) {
@@ -530,6 +666,7 @@ class TunnelService : VpnService() {
     }
 
     override fun onRevoke() {
+        edgeEngine?.onVpnRevoked()
         stopTunnel("VPN permission revoked by system")
         super.onRevoke()
     }

@@ -1,0 +1,270 @@
+BUILD PROMPT: ANDROID SSH + V2RAY TUNNEL APP
+
+Build a complete Android VPN tunnel app called "MyTunnel" (I may rename it). Write every file in full: no placeholders, no TODOs, no fake or simulated connections. If something cannot be built or tested in your environment, say so clearly.
+
+========================================
+1. PROJECT
+========================================
+- Kotlin, Jetpack Compose, single activity, MVVM. minSdk 23, targetSdk 34, compileSdk 34.
+- Package: com.mytunnel.app. Version 1.0.0 (versionCode 1).
+- ABIs: arm64-v8a, armeabi-v7a, x86_64. useLegacyPackaging = true so native binaries are extracted and executable.
+- Libraries:
+  * SSH: com.github.mwiede:jsch (plus BouncyCastle if needed for newer ciphers).
+  * VPN packet engine: hev-socks5-tunnel (github.com/heiher/hev-socks5-tunnel), built with the NDK as libhev-socks5-tunnel.so, with its JNI service (start(configPath, tunFd), stop, getStats).
+  * V2Ray engine: Xray-core built from source (section 11), packaged as libxray.so in jniLibs and run as a child process.
+- Use the GitHub Actions workflow in section 11 to build the engines and the APK. Do not download or commit engine binaries by hand.
+
+========================================
+2. MANIFEST
+========================================
+- Permissions: INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, WRITE_EXTERNAL_STORAGE (maxSdk 28).
+- allowBackup=false, extractNativeLibs=true, usesCleartextTraffic=true.
+- MainActivity: exported, singleTask, adjustResize. Intent filters: launcher; deep links for schemes mytunnel, vless, vmess, trojan, ss; opening .mytunnel files (content scheme, application/octet-stream and text/plain).
+- TunnelService extends VpnService: not exported, BIND_VPN_SERVICE permission, android.net.VpnService action, foregroundServiceType=specialUse with subtype "VPN client that keeps the connection running".
+
+========================================
+3. PROFILE MODEL (defaults)
+========================================
+type: "ssh" or "v2ray"; id; name
+SSH: sshHost; sshPort=22; username; password; proxyHost; proxyPort=80; payload; useTls=false; sni
+V2Ray: the share link or custom JSON
+App settings: vpnMode=true; excludedApps (package names); socksPort=1080; httpPort=8080; shareHotspot=false; udpEnabled=true; udpgwPort=7300; pingEnabled=false; pingSeconds=10 (range 3-300)
+Store profiles as JSON {active, list:[{id, cfg}]}, encrypted with AES/GCM using an Android Keystore key.
+
+========================================
+4. SSH TUNNEL
+========================================
+Eight modes in a selector: SSH-Direct, SSH-Proxy, SSH-Payload, SSH-Proxy-Payload, SSH-TLS, SSH-TLS-Proxy, SSH-TLS-Payload, SSH-TLS-Proxy-Payload. The mode decides which fields are shown.
+
+Connection order (custom JSch Proxy class):
+1. TCP connect to proxyHost:proxyPort if a proxy is set, else sshHost:sshPort. TCP_NODELAY on, keepalive on, 15 s timeout.
+2. If TLS: wrap the socket in SSLSocket, SNI = sni field (else the connect host; no SNI for raw IPs), handshake. Verify certificates by default; offer an "allow insecure certificate" switch, off by default. Log "SSL handshake done".
+3. If a payload is set: replace tokens, send as ISO-8859-1, flush. [split] breaks it into parts sent 150 ms apart.
+4. Read and skip the HTTP response header (cap its length) before the SSH banner.
+
+Payload tokens: [host] = SSH host, [port] = SSH port, [host_port] = host:port, [protocol] = HTTP/1.1, [ua] = a current Chrome Android user agent, [crlf], [cr], [lf], [split]. Also accept literal \r and \n.
+
+Session settings: StrictHostKeyChecking: save the server fingerprint on first connect and warn if it changes. Auth: password, keyboard-interactive. Ciphers in order: aes128-gcm@openssh.com, aes256-gcm@openssh.com, aes128-ctr, aes256-ctr, chacha20-poly1305@openssh.com, then library defaults. Compression none. Server alive every 20 s, max 4 misses. Connect timeout 45 s.
+
+Show the server's SSH banner in a "Message" card. Render basic HTML formatting only; strip script, style, iframe, object, embed and all on* attributes.
+
+Reconnect: if the session drops, reconnect automatically, waiting attempt-number seconds up to 15 s. Show "reconnecting". On "Auth fail", stop and show "Wrong SSH username or password".
+
+========================================
+5. LOCAL PROXIES (SSH mode)
+========================================
+Each client connection is forwarded through an SSH direct-tcpip channel.
+SOCKS5 on 127.0.0.1:socksPort:
+- No-auth handshake; IPv4, IPv6 and domain addresses; reply 05 00 on success, 05 05 on failure, 05 07 unsupported command.
+- CONNECT (0x01).
+- hev's UDP-over-TCP command (0x05): parse each frame (2-byte data length, 1-byte header length, SOCKS address, port, data) and relay through udpgw. Drop UDP to port 443 so browsers fall back to TCP. Check the exact framing against hev-socks5-tunnel's source.
+HTTP proxy on 127.0.0.1:httpPort:
+- CONNECT: reply "200 Connection established" or "502 Bad Gateway".
+- Plain http:// requests: rewrite to a relative path, remove Proxy-Connection, Connection and Keep-Alive headers, add "Connection: close".
+- Limit request headers to 64 KB.
+Hotspot sharing: when on, listen on the hotspot interface too and show "IP:port" for other devices. Warn that the proxy has no password.
+
+UDP (WhatsApp/Telegram calls, games): connect through SSH to 127.0.0.1:udpgwPort (badvpn-udpgw on the server). Frame: 2-byte little-endian length, 1-byte flags (8 = IPv6), 2-byte little-endian connection id, IP address, 2-byte big-endian port, data. Send keepalives. Resolve and cache DNS names for 5 minutes. Log whether udpgw is available.
+
+========================================
+6. V2RAY / XRAY
+========================================
+- Protocols: VMess, VLESS, Trojan, Shadowsocks, SOCKS, HTTP, Custom (JSON).
+- Transports: tcp, ws, grpc, httpupgrade, xhttp, h2 (check which ones the current Xray release still supports and hide removed ones).
+- Security: none, tls, reality. VLESS flow: none, xtls-rprx-vision.
+- VMess cipher: auto, aes-128-gcm, chacha20-poly1305, none, zero.
+- Shadowsocks methods: aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305, xchacha20-ietf-poly1305, 2022-blake3-aes-128-gcm, 2022-blake3-aes-256-gcm, 2022-blake3-chacha20-poly1305.
+- TCP header: none or http. Fingerprint: chrome (default), firefox, safari, ios, android, edge, random, randomized, none.
+- Fields: address, port (443), id/password, alterId (0), encryption, flow, method, user, pass, transport, header, host, path, serviceName, mode (grpc/xhttp), security, sni, alpn, fingerprint, allowInsecure, publicKey (pbk), shortId (sid), spiderX (spx). Show only fields that apply.
+- Defaults: security none for VLESS/VMess, tls for Trojan; SOCKS port 1080, HTTP port 8080.
+- Parse and export vless://, vmess:// (base64 JSON with v, ps, add, port, id, aid, scy, net, type, host, path, tls, sni, alpn, fp), trojan://, ss://, socks://, http://. Handle bracketed IPv6 and URL encoding.
+- Generate xray.json with SOCKS (UDP on) and HTTP inbounds on the chosen ports, listening on 0.0.0.0 only if hotspot sharing is on.
+- Run: libxray.so run -c xray.json, env XRAY_LOCATION_ASSET=filesDir. Wait up to 10 s for the SOCKS port; fail with "V2Ray engine did not start (check the link)". Log lines containing Warning, Error, failed or started. Stop the service if the process dies.
+
+========================================
+7. VPN SERVICE
+========================================
+VpnService.Builder: session name, MTU 8500, addresses 198.18.0.1/32 and fc00::1/128, routes 0.0.0.0/0 and ::/0, DNS 198.18.0.2. Exclude this app itself (prevents a loop) and the user's excluded apps.
+
+Write hev.yml:
+tunnel:
+  mtu: 8500
+  ipv4: 198.18.0.1
+  ipv6: 'fc00::1'
+socks5:
+  port: <socksPort>
+  address: 127.0.0.1
+  udp: '<udp for v2ray, tcp for ssh>'
+mapdns:
+  address: 198.18.0.2
+  port: 53
+  network: 100.64.0.0
+  netmask: 255.192.0.0
+  cache-size: 10000
+misc:
+  task-stack-size: 81920
+  connect-timeout: 15000
+  log-level: warn
+
+Proxy mode (vpnMode off): run only the local proxies, no VPN interface.
+- Foreground notification, channel "Connection": status text such as "SSH · connected · VPN on" or "SSH · connected · SOCKS 127.0.0.1:1080", with a Disconnect button.
+- Hold a partial wake lock and Wi-Fi lock while connected; release on stop. Handle onRevoke.
+- Keep-alive ping: every N seconds request http://connectivitycheck.gstatic.com/generate_204 through SOCKS (8 s timeout). Log the time coloured green <150 ms, yellow <400, orange <800, red otherwise, or the failure reason.
+- On first log line show device model, Android version, core count, 32/64-bit. Use fewer worker threads on low-end phones (4 cores or fewer, 32-bit, or low RAM).
+- On first connect, offer once to disable battery optimisation.
+
+========================================
+8. UI
+========================================
+Themes: Dark (background #0d1117, cards #161b22, borders #30363d, text #e6edf3, grey #8b949e, accent #19d3a2), White, and Pixel. Rounded cards (16 dp).
+
+Top bar: app name, current protocol underneath, menu icon.
+Protocol tabs: SSH | V2Ray.
+Home: large round CONNECT button that becomes STOP; status (Disconnected, Connecting…, Connected, Reconnecting…); timer 00:00:00; live Download and Upload speed cards with a throughput graph; session and total data usage (long-press to reset, with confirmation).
+Profile card: server, mode, SNI, account, routing (VPN all apps / Proxy 127.0.0.1:port).
+Profiles list: "PROFILES (n)", "+ New", tap to select, edit and delete with confirmation; empty text "No profiles yet. Tap + New, or Import a config."
+Edit screen: back arrow, "Edit profile", Save button, fields by type, validation messages ("Enter the SSH host", "Enter your SSH username", "Paste a valid V2Ray link"). Lock editing while connected ("Disconnect first").
+Settings: VPN mode, excluded apps, SOCKS port, HTTP port, hotspot sharing, UDP and udpgw port, ping and interval, theme. Menu: Reset profile, Clear all data (confirm).
+Log panel: timestamped lines, Copy and Clear. Never log passwords.
+
+Payload generator dialog:
+- Host field; request method: GET, POST, PUT, HEAD, CONNECT, OPTIONS, PATCH, DELETE, TRACE, PROPFIND.
+- Injection: Normal, Front inject, Back inject. Split: Normal, Split, Double request.
+- Checkboxes: Front query, Back query, Online host, Reverse proxy, User agent, WebSocket (on by default), Keep-alive.
+- Headers: Host; X-Online-Host (online host); X-Forward-Host and X-Forwarded-For (reverse proxy); User-Agent: [ua]; Connection: Keep-Alive, or Upgrade: websocket + Connection: Upgrade; end with [crlf][crlf]. "Save payload" fills the payload field.
+
+========================================
+9. IMPORT / EXPORT
+========================================
+- Import: from clipboard, a .mytunnel file, or a share link.
+- Export: copy link, save to Download/MyTunnel/<name>.mytunnel (fall back to clipboard), or Android share. Ask "Include username and password?" (Include / Server only).
+- Optional password-protected config: AES-GCM with a key derived from the password (PBKDF2, random salt), plus optional expiry date and note.
+- Optional cloud import from a URL of MY OWN server (configurable, HTTPS only).
+
+========================================
+10. ORDER OF WORK
+========================================
+1) Project, UI and profile storage. 2) SSH direct + SOCKS5/HTTP proxies. 3) VPN service with hev. 4) TLS, proxy, payload modes. 5) Xray. 6) UDP, import/export, polish, GitHub Actions. Make each stage compile before the next, and give me steps to test it on a real phone.
+
+========================================
+11. BUILD (create this file exactly: .github/workflows/build.yml)
+========================================
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Get engine sources
+        run: |
+          git clone --depth 1 --branch "$(curl -s https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r .tag_name)" https://github.com/XTLS/Xray-core.git /tmp/xray
+          mkdir -p /tmp/hev
+          git clone --recursive https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev/jni
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: /tmp/xray/go.mod
+          cache: false
+      - name: Build Xray
+        run: |
+          TC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+          cd /tmp/xray
+          build() {
+            mkdir -p "$OUT/$1"
+            CGO_ENABLED=1 GOOS=android GOARCH=$2 GOARM=7 CC="$TC/$3" go build -trimpath -ldflags="-s -w" -o "$OUT/$1/libxray.so" ./main
+          }
+          build arm64-v8a arm64 aarch64-linux-android23-clang
+          build armeabi-v7a arm armv7a-linux-androideabi23-clang
+          build x86_64 amd64 x86_64-linux-android23-clang
+      - name: Build hev-socks5-tunnel
+        run: |
+          cd /tmp/hev
+          "$ANDROID_NDK_LATEST_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk APP_ABI="arm64-v8a armeabi-v7a x86_64" APP_PLATFORM=android-23 NDK_LIBS_OUT="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTunnel-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+Matching requirements:
+- Android Gradle Plugin 8.5.2 with a compatible Kotlin and Compose compiler. Include settings.gradle.kts, build.gradle.kts, app/build.gradle.kts, gradle.properties (android.useAndroidX=true) and every resource referenced, including the launcher and notification icons.
+- The JNI class must be hev.htproxy.TProxyService (the engine's default). Copy its native method signatures from the hev-socks5-tunnel README.
+- Do not use geoip/geosite routing rules, so no data files are needed.
+
+========================================
+12. BEFORE YOU FINISH
+========================================
+Re-check every file: all imports resolve, every referenced class, string and icon exists, the manifest matches the class names, and library versions are compatible. List all files you created. If I paste a build error or crash log, give me the complete corrected file, not a fragment.
+
+========================================
+13. OPTIONAL MODE: DOMAIN-FRONTED TLS (open technique, not a copy of any closed engine)
+========================================
+Add a fourth protocol tab "Fronted TLS" using only standard TLS/WebSocket libraries (no proprietary binaries).
+
+How it works:
+- Connect by IP (or a CDN edge domain) on port 443, not by the real server hostname.
+- During the TLS handshake, send a decoy SNI (e.g. a popular, always-reachable domain, user-configurable) so a passive censor watching SNI sees an allowed domain, while the TCP destination is your CDN/server IP.
+- After TLS, send a normal HTTP Upgrade: websocket request with Host: <your real backend hostname>, so the CDN or reverse proxy at that IP routes it internally to your SSH-over-WebSocket or V2Ray-over-WebSocket backend, regardless of the TLS SNI used to reach it.
+- Verify the certificate against the decoy SNI's own cert (it's a real CDN edge, so this passes normally) rather than disabling verification.
+
+Fields: Edge IP/host, decoy SNI, backend Host header, port (443 default), path, protocol underneath (SSH-WS or V2Ray-WS).
+
+Server side (document this for the user, don't build it into the app): any reverse proxy (e.g. Cloudflare in front of nginx) that forwards WebSocket upgrades by Host header to the local SSH/V2Ray listener.
+
+Keep this as an additional tab alongside SSH and V2Ray — reuse the existing WebSocket/TLS code paths, don't duplicate the whole networking stack.
+
+========================================
+14. BRANDING
+========================================
+Use my own app name, icon, and accent color (placeholders: name "MyTunnel", accent #19d3a2) throughout — app label, notification title, dialog titles, exported file names and share text. Make these easy to change in one place (strings.xml / theme colors), not hardcoded per screen.
+
+========================================
+15. OWN BACKEND: UPDATES & NOTICES (optional, needs my own server)
+========================================
+Add a small settings-gated feature that checks MY OWN HTTPS endpoint (configurable URL, default empty/disabled) for:
+- Update info: GET returns JSON {versionCode, versionName, url, notes}. If versionCode > current, show a dialog with Update / Later / Retry. "Update" opens the url in the browser or downloads the APK via DownloadManager and prompts to install (needs REQUEST_INSTALL_PACKAGES and the "allow unknown apps" settings redirect for API 26+). Cache "checked" timestamp and "dismissed version" in SharedPreferences so Later doesn't nag every launch.
+- Notices: GET returns JSON {id, title, message}. Show once per id (track shown/notified ids in SharedPreferences), as a dialog or a line in the log panel.
+Do not hardcode any URL to a third party's server — leave it blank until I set it in Settings. Fail silently (just log "Couldn't reach the update server") if unreachable or disabled.
+
+========================================
+16. LOCKED / SHAREABLE PROFILES (self-contained, no cloud dependency required)
+========================================
+Let me export a profile as a "locked" config that:
+- Is encrypted (AES-GCM, key from a password I set at export time, PBKDF2 + random salt) and HMAC-signed so it can't be silently edited.
+- Can carry: an optional expiry date/time (refuse to connect after it, show "This profile has expired"), an optional note/label shown to whoever imports it, and flags I choose at export time: hide the username/password fields from the importer, disable editing, disable re-sharing/export, require mobile data only (optional).
+- Exports as a copyable link (custom scheme, e.g. mytunnel-lock://) and/or a .mytunnel file.
+- On import, enforce the flags above in the UI (grey out fields, hide Export menu item, etc).
+This is entirely local — no server needed. Only add the optional "import via URL" path (fetch an encrypted blob from a link I provide) if I've set a backend URL in section 15; otherwise import is clipboard/file/pasted-link only.
+
+========================================
+17. BASIC INTEGRITY CHECK (optional, generic — not tied to any other app)
+========================================
+Add a simple, generic self-check so that if someone recompiles my app with a different signing key, it shows "This copy was modified" and refuses to connect, while my own signed builds work normally:
+- On startup, read the app's own signing certificate hash (PackageManager) and compare it to a hash I hardcode after my first real signed build (I'll supply it once I have a release keystore).
+- Keep this check small and isolated (one function), clearly marked, so I can delete or bypass it easily for debug builds (skip the check entirely if BuildConfig.DEBUG).
+- Do not add debugger/Frida/root detection beyond this — keep it to the signature check only, to avoid false positives that lock me out of my own debug builds.
+
+========================================
+18. CLOUD SERVER SETTINGS, IN-PLACE UPDATES & CONFIG FILE EXTENSION
+========================================
+Config file extension: use .onessh everywhere a config/profile file is saved, shared, or imported (replace every earlier mention of .mytunnel with .onessh) — e.g. Download/MyTunnel/<name>.onessh, and the MIME association in the manifest for opening .onessh files.
+
+Settings > "Cloud Server":
+- A field to set the cloud server URL (used for update checks, notices and locked-profile import, as in section 15/16). Save/Clear buttons.
+- A "Lock cloud server" switch: when on, the URL field becomes read-only and hidden behind a confirmation ("Changing this requires clearing it first") so it can't be edited by accident, but it's still changeable by the person who set it, not hardcoded.
+- A "View cloud details" button that opens a dialog showing: current cloud URL (or "Not set"), connection status (reachable/unreachable, checked just now), last successful check timestamp, and the server's reported name/version if the endpoint returns one. This just re-runs the check from section 15 and displays the result — it doesn't need a new network protocol.
+
+In-app updates (so the app updates in place, never requiring uninstall first):
+- Every release keeps the same applicationId and is signed with the same release key (document this for me — I must reuse my keystore every build, or in-place updates will fail with "package conflicts").
+- Show the current version as "vMAJOR.MINOR.PATch (code N)" in Settings > About, read from BuildConfig.VERSION_NAME / VERSION_CODE — don't hardcode it.
+- The update dialog (section 15) must show both the installed version and the available version side by side ("You have v1.0.0 → v1.1.0 available") before the user taps Update.
+- Downloaded updates install via the normal Android package installer (ACTION_VIEW / ACTION_INSTALL_PACKAGE on the downloaded APK), which updates the existing app in place and keeps all saved profiles/settings, as long as the applicationId and signing key match.
+- Keep a short in-app changelog screen (Settings > About > What's new) listing version numbers and notes, populated from the {notes} field already returned by the update-check endpoint in section 15 — store the last few checked versions' notes locally so the list persists between checks.

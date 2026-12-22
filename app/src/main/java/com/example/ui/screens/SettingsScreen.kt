@@ -19,10 +19,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -30,6 +38,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -39,28 +48,46 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
+import com.example.cloud.CloudServerProfile
 import com.example.model.AppSettings
 import com.example.model.AppThemeMode
 import com.example.model.InstalledAppInfo
+import com.example.ui.components.ProfileMetaRow
 import com.example.ui.components.TunnelCard
 import com.example.ui.dialogs.ExcludedAppsDialog
+import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusReconnecting
+import com.example.util.AppIntegrityCheck
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     installedApps: List<InstalledAppInfo>,
+    activeCloudServer: CloudServerProfile?,
+    deviceId: String,
+    integrityStatus: AppIntegrityCheck.IntegrityStatus,
     onUpdateSettings: (AppSettings) -> Unit,
     onLoadInstalledApps: () -> Unit,
+    onOpenCloudServices: () -> Unit,
+    onOpenCloudDiagnostics: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenChangelog: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     var showExcludedAppsDialog by remember { mutableStateOf(false) }
+    var showCloudDetailsDialog by remember { mutableStateOf(false) }
+    var confirmUnlockServer by remember { mutableStateOf(false) }
 
     var socksPortText by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
     var httpPortText by remember(settings.httpPort) { mutableStateOf(settings.httpPort.toString()) }
@@ -274,21 +301,118 @@ fun SettingsScreen(
                     }
                 }
 
+                // Cloud Server & Cloud Services (Sections 15 & 19)
                 TunnelCard {
                     Text(
-                        text = "CLOUD IMPORT SERVER",
+                        text = "CLOUD SERVICES & SERVER",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    ProfileMetaRow(
+                        "Active server",
+                        activeCloudServer?.name ?: "Not configured"
+                    )
+                    ProfileMetaRow(
+                        "Status",
+                        activeCloudServer?.connectionStatus?.label ?: "Offline"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = settings.cloudImportUrl,
                         onValueChange = { onUpdateSettings(settings.copy(cloudImportUrl = it)) },
-                        label = { Text("Own HTTPS server URL (optional)") },
-                        placeholder = { Text("https://example.com/config.mytunnel") },
+                        enabled = !settings.cloudServerLocked,
+                        label = { Text("Quick HTTPS cloud URL (optional)") },
+                        placeholder = { Text("https://cloud.example.com") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsSwitchRow(
+                        title = "Lock cloud server URL",
+                        subtitle = "Prevent accidental URL edits until cleared",
+                        checked = settings.cloudServerLocked,
+                        onCheckedChange = { locked ->
+                            if (!locked && settings.cloudServerLocked) {
+                                confirmUnlockServer = true
+                            } else {
+                                onUpdateSettings(settings.copy(cloudServerLocked = locked))
+                            }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenCloudServices,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_cloud_services_button")
+                        ) {
+                            Icon(Icons.Filled.Cloud, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cloud Services")
+                        }
+                        OutlinedButton(
+                            onClick = { showCloudDetailsDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("View details")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenCloudDiagnostics,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.BugReport, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cloud API Diagnostics")
+                    }
+                }
+
+                // About, Version, Integrity & Updates (Sections 15, 17 & 18)
+                TunnelCard {
+                    Text(
+                        text = "ABOUT & UPDATES",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ProfileMetaRow(
+                        "Version",
+                        "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})"
+                    )
+                    ProfileMetaRow(
+                        "Integrity",
+                        if (integrityStatus.isValid) {
+                            if (BuildConfig.DEBUG) "Debug build (verified skipped)" else "Valid signature"
+                        } else {
+                            integrityStatus.message
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = onCheckUpdates,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("check_updates_button")
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Check updates")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenChangelog,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("whats_new_button")
+                        ) {
+                            Icon(Icons.Filled.History, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("What's new")
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -304,6 +428,56 @@ fun SettingsScreen(
             onSave = { selected ->
                 onUpdateSettings(settings.copy(excludedApps = selected))
                 showExcludedAppsDialog = false
+            }
+        )
+    }
+
+    if (showCloudDetailsDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloudDetailsDialog = false },
+            title = { Text("Cloud server details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProfileMetaRow("Provider", activeCloudServer?.providerType?.label ?: "None")
+                    ProfileMetaRow("Server", activeCloudServer?.url?.ifBlank { "Not set" } ?: "Not set")
+                    ProfileMetaRow("Connection", activeCloudServer?.connectionStatus?.label ?: "Not tested")
+                    ProfileMetaRow("Authentication", activeCloudServer?.authStatus?.label ?: "Unknown")
+                    ProfileMetaRow("Cloud configs", activeCloudServer?.configCount?.toString() ?: "0")
+                    val lastSync = activeCloudServer?.lastSyncMillis?.let {
+                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it))
+                    } ?: "Never"
+                    ProfileMetaRow("Last sync", lastSync)
+                    ProfileMetaRow("Device ID", deviceId)
+                    Text(
+                        text = "Bearer tokens and signing secrets are stored encrypted and hidden from details.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCloudDetailsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (confirmUnlockServer) {
+        AlertDialog(
+            onDismissRequest = { confirmUnlockServer = false },
+            title = { Text("Clear locked cloud URL?") },
+            text = { Text("Unlocking removes the locked cloud URL setting so you can configure another server.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateSettings(settings.copy(cloudImportUrl = "", cloudServerLocked = false))
+                        confirmUnlockServer = false
+                    }
+                ) {
+                    Text("Clear & Unlock", color = StatusError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnlockServer = false }) { Text("Cancel") }
             }
         )
     }
