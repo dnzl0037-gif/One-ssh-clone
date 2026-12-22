@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">MyTunnel</string>
+    <string name="notification_channel_connection">Connection</string>
+    <string name="notification_channel_connection_desc">Active VPN and proxy tunnel status notifications</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="vpn_service_subtype">VPN client that keeps the connection running</string>
+    <string name="msg_disconnect_first">Disconnect first</string>
+    <string name="msg_empty_profiles">No profiles yet. Tap + New, or Import a config.</string>
+    <string name="msg_err_ssh_host">Enter the SSH host</string>
+    <string name="msg_err_ssh_user">Enter your SSH username</string>
+    <string name="msg_err_v2ray_link">Paste a valid V2Ray link</string>
+    <string name="msg_auth_failed">Wrong SSH username or password</string>
+    <string name="msg_xray_failed">V2Ray engine did not start (check the link)</string>
+    <string name="cd_menu">Menu</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_connect">Connect tunnel</string>
+    <string name="cd_disconnect">Disconnect tunnel</string>
+    <string name="cd_edit_profile">Edit profile</string>
+    <string name="cd_delete_profile">Delete profile</string>
+    <string name="cd_copy_logs">Copy logs</string>
+    <string name="cd_clear_logs">Clear logs</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_import">Import config</string>
+    <string name="cd_export">Export config</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+</resources>

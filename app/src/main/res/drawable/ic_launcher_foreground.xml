@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer shield silhouette -->
+    <path
+        android:fillColor="#FF19D3A2"
+        android:pathData="M54,23L31,32.5V51.5C31,66.2 40.8,79.9 54,84.5C67.2,79.9 77,66.2 77,51.5V32.5L54,23Z" />
+    <!-- Inner cutout tunnel arch -->
+    <path
+        android:fillColor="#FF0D1117"
+        android:pathData="M54,30L37,37V51.3C37,62.8 44.3,73.5 54,77.6C63.7,73.5 71,62.8 71,51.3V37L54,30Z" />
+    <!-- Geometric tunnel portal chevron / lock core -->
+    <path
+        android:fillColor="#FF19D3A2"
+        android:pathData="M54,39C47.9,39 43,43.9 43,50V63H48.5V50C48.5,47 51,44.5 54,44.5C57,44.5 59.5,47 59.5,50V63H65V50C65,43.9 60.1,39 54,39Z" />
+    <path
+        android:fillColor="#FFE6EDF3"
+        android:pathData="M54,50A4.5,4.5 0 1,0 54,59A4.5,4.5 0 1,0 54,50Z" />
+    <path
+        android:fillColor="#FF19D3A2"
+        android:pathData="M52,58H56V69H52Z" />
+</vector>

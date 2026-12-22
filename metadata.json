@@ -1,0 +1,6 @@
+{
+  "name": "MyTunnel",
+  "description": "SSH and V2Ray VPN tunnel client with local SOCKS5/HTTP proxies, payload generator, and encrypted profile storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
