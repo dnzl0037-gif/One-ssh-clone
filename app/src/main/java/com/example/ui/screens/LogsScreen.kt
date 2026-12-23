@@ -19,8 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,13 +81,13 @@ fun LogsScreen(
                 actions = {
                     IconButton(onClick = onCopy, modifier = Modifier.testTag("copy_logs_button")) {
                         Icon(
-                            imageVector = Icons.Filled.ContentCopy,
+                            painter = painterResource(R.drawable.ic_content_copy),
                             contentDescription = stringResource(R.string.cd_copy_logs)
                         )
                     }
                     IconButton(onClick = onClear, modifier = Modifier.testTag("clear_logs_button")) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteSweep,
+                            painter = painterResource(R.drawable.ic_delete_sweep),
                             contentDescription = stringResource(R.string.cd_clear_logs)
                         )
                     }

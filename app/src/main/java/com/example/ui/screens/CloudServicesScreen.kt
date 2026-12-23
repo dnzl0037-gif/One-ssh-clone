@@ -20,13 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -140,7 +137,7 @@ fun CloudServicesScreen(
                 actions = {
                     IconButton(onClick = onOpenDiagnostics, modifier = Modifier.testTag("open_cloud_diag_button")) {
                         Icon(
-                            imageVector = Icons.Filled.BugReport,
+                            painter = painterResource(R.drawable.ic_bug_report),
                             contentDescription = "Cloud diagnostics"
                         )
                     }
@@ -175,7 +172,7 @@ fun CloudServicesScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
+                                painter = painterResource(R.drawable.ic_verified_user),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
@@ -189,7 +186,7 @@ fun CloudServicesScreen(
                         }
                         IconButton(onClick = onCopyDeviceId) {
                             Icon(
-                                imageVector = Icons.Filled.ContentCopy,
+                                painter = painterResource(R.drawable.ic_content_copy),
                                 contentDescription = "Copy device ID",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -353,7 +350,7 @@ fun CloudServicesScreen(
                 val existingLock = servers.firstOrNull { it.id == editingId }?.isLocked == true && isLocked
                 TunnelCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(painter = painterResource(R.drawable.ic_cloud), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "SERVER CONFIGURATION",

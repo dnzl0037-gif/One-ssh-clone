@@ -21,10 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -416,7 +414,9 @@ fun EditProfileScreen(
                                     trailingIcon = {
                                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                             Icon(
-                                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                painter = painterResource(
+                                                    if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                                                ),
                                                 contentDescription = stringResource(R.string.cd_toggle_password)
                                             )
                                         }
@@ -601,7 +601,7 @@ fun EditProfileScreen(
                                         }
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.ContentPaste,
+                                            painter = painterResource(R.drawable.ic_content_paste),
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )

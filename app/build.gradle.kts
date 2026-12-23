@@ -9,6 +9,10 @@ plugins {
 }
 
 android {
+  val enableAbiSplits = providers.gradleProperty("enableAbiSplits")
+    .orNull
+    ?.toBooleanStrictOrNull() == true
+
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
@@ -19,11 +23,24 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
-    ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    if (!enableAbiSplits) {
+      ndk {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+      }
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  if (enableAbiSplits) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64")
+        isUniversalApk = false
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -106,7 +123,7 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

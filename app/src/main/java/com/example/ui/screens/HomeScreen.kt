@@ -27,13 +27,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -203,7 +198,7 @@ fun HomeScreen(
                         TunnelCard(modifier = Modifier.testTag("host_key_warning_card")) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Filled.WarningAmber,
+                                    painter = painterResource(R.drawable.ic_warning_amber),
                                     contentDescription = null,
                                     tint = StatusReconnecting
                                 )
@@ -244,7 +239,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.ErrorOutline,
+                                painter = painterResource(R.drawable.ic_error_outline),
                                 contentDescription = null,
                                 tint = StatusError
                             )
@@ -332,7 +327,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.WifiTethering,
+                                painter = painterResource(R.drawable.ic_wifi_tethering),
                                 contentDescription = null,
                                 tint = StatusReconnecting
                             )
@@ -494,12 +489,21 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (activeProfile.isLocked) Icons.Filled.Lock else Icons.Filled.Security,
-                                    contentDescription = if (activeProfile.isLocked) "Locked profile" else null,
-                                    tint = if (activeProfile.isExpired()) StatusError else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                if (activeProfile.isLocked) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "Locked profile",
+                                        tint = if (activeProfile.isExpired()) StatusError else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_security),
+                                        contentDescription = null,
+                                        tint = if (activeProfile.isExpired()) StatusError else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = activeProfile.name,
@@ -563,7 +567,7 @@ fun HomeScreen(
                             modifier = Modifier.testTag("open_logs_quick_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Terminal,
+                                painter = painterResource(R.drawable.ic_terminal),
                                 contentDescription = "Open logs",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -595,7 +599,7 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FileUpload,
+                                painter = painterResource(R.drawable.ic_file_upload),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(34.dp)

@@ -28,8 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -188,11 +188,13 @@ fun ConnectPowerButton(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = if (state == ConnectionState.DISCONNECTED) {
-                            Icons.Filled.PowerSettingsNew
-                        } else {
-                            Icons.Filled.Stop
-                        },
+                        painter = painterResource(
+                            if (state == ConnectionState.DISCONNECTED) {
+                                R.drawable.ic_power_settings_new
+                            } else {
+                                R.drawable.ic_stop
+                            }
+                        ),
                         contentDescription = null,
                         tint = if (isActive) StatusError else ringColor,
                         modifier = Modifier.size(40.dp)

@@ -27,13 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -376,7 +373,7 @@ private fun MyTunnelRoot(
                                     ) {
                                         DropdownMenuItem(
                                             text = { Text("Import config") },
-                                            leadingIcon = { Icon(Icons.Filled.FileUpload, null) },
+                                            leadingIcon = { Icon(painter = painterResource(R.drawable.ic_file_upload), contentDescription = null) },
                                             onClick = {
                                                 menuExpanded = false
                                                 showImportDialog = true
@@ -384,7 +381,7 @@ private fun MyTunnelRoot(
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Export config") },
-                                            leadingIcon = { Icon(Icons.Filled.FileDownload, null) },
+                                            leadingIcon = { Icon(painter = painterResource(R.drawable.ic_file_download), contentDescription = null) },
                                             enabled = activeProfile != null && !activeProfile.lockFlags.disableSharing,
                                             onClick = {
                                                 menuExpanded = false
@@ -394,7 +391,7 @@ private fun MyTunnelRoot(
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Cloud Services") },
-                                            leadingIcon = { Icon(Icons.Filled.Cloud, null) },
+                                            leadingIcon = { Icon(painter = painterResource(R.drawable.ic_cloud), contentDescription = null) },
                                             onClick = {
                                                 menuExpanded = false
                                                 viewModel.navigateTo(AppScreen.CLOUD_SERVICES)
@@ -402,7 +399,7 @@ private fun MyTunnelRoot(
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Logs") },
-                                            leadingIcon = { Icon(Icons.Filled.Terminal, null) },
+                                            leadingIcon = { Icon(painter = painterResource(R.drawable.ic_terminal), contentDescription = null) },
                                             onClick = {
                                                 menuExpanded = false
                                                 viewModel.navigateTo(AppScreen.LOGS)
@@ -460,13 +457,13 @@ private fun MyTunnelRoot(
                                 NavigationRailItem(
                                     selected = false,
                                     onClick = { viewModel.navigateTo(AppScreen.CLOUD_SERVICES) },
-                                    icon = { Icon(Icons.Filled.Cloud, contentDescription = "Cloud") },
+                                    icon = { Icon(painter = painterResource(R.drawable.ic_cloud), contentDescription = "Cloud") },
                                     label = { Text("Cloud") }
                                 )
                                 NavigationRailItem(
                                     selected = false,
                                     onClick = { viewModel.navigateTo(AppScreen.LOGS) },
-                                    icon = { Icon(Icons.Filled.Terminal, contentDescription = "Logs") },
+                                    icon = { Icon(painter = painterResource(R.drawable.ic_terminal), contentDescription = "Logs") },
                                     label = { Text("Logs") }
                                 )
                                 NavigationRailItem(

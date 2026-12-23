@@ -18,11 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -152,7 +148,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Apps,
+                            painter = painterResource(R.drawable.ic_apps),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -348,7 +344,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .testTag("open_cloud_services_button")
                         ) {
-                            Icon(Icons.Filled.Cloud, contentDescription = null)
+                            Icon(painter = painterResource(R.drawable.ic_cloud), contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Cloud Services")
                         }
@@ -364,7 +360,7 @@ fun SettingsScreen(
                         onClick = onOpenCloudDiagnostics,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.BugReport, contentDescription = null)
+                        Icon(painter = painterResource(R.drawable.ic_bug_report), contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Cloud API Diagnostics")
                     }
@@ -398,7 +394,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .testTag("check_updates_button")
                         ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                            Icon(painter = painterResource(R.drawable.ic_system_update), contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Check updates")
                         }
@@ -408,7 +404,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .testTag("whats_new_button")
                         ) {
-                            Icon(Icons.Filled.History, contentDescription = null)
+                            Icon(painter = painterResource(R.drawable.ic_history), contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("What's new")
                         }
